@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+*.mp4
+*.png
+*.gif
+*.h5
+*.pkl
+.DS_Store

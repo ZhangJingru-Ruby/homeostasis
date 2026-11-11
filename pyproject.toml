@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homeostasis"
+version = "0.1.0"
+description = "Homeostasis-at-Home: perception, decision and experiment layer"
+requires-python = ">=3.10"
+dependencies = [
+    "bilevel_planning==0.1.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
