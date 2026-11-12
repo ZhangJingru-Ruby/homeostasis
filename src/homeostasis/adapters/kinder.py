@@ -9,15 +9,42 @@ class KinderEnvironmentAdapter:
     def __init__(self, env_id: str) -> None:
         self.env_id = env_id
         self.env = None
+        self.robot_state = None
+        self._kinematics = None
 
     def reset(self, seed: int) -> None:
         import kinder
 
         kinder.register_all_environments()
         self.env = kinder.make(self.env_id, render_mode="rgb_array")
-        # The vector observation and info may contain privileged simulator state.
-        # E1 deliberately discards both; only render_all_cameras is exposed below.
-        self.env.reset(seed=seed)
+        # Extract only the approved robot fields; discard mixed vector and info.
+        vector, _ = self.env.reset(seed=seed)
+        from homeostasis.adapters.kinder_proprioception import extract_simulated_proprioception
+        self.robot_state = extract_simulated_proprioception(vector, self.env.observation_space)
+
+    def step_robot(self, action):
+        """Apply real env control and retain only achieved simulated proprioception."""
+        if self.env is None:
+            raise RuntimeError("Call reset(seed) first")
+        from homeostasis.adapters.kinder_proprioception import extract_simulated_proprioception
+        vector, _, terminated, truncated, _ = self.env.step(action)
+        self.robot_state = extract_simulated_proprioception(vector, self.env.observation_space)
+        return self.robot_state, terminated, truncated
+
+    def acquire_inference_payload(self):
+        """Base/wrist RGB plus robot-only camera poses; no private object state."""
+        if self.robot_state is None:
+            raise RuntimeError("Call reset(seed) first")
+        from homeostasis.adapters.kinder_proprioception import (
+            PinnedRobotKinematics, make_inference_payload,
+        )
+        if self._kinematics is None:
+            self._kinematics = PinnedRobotKinematics()
+        frames = self.acquire_camera_frames()
+        return make_inference_payload(
+            self.robot_state, {name: frame.image_rgb for name, frame in frames.items()},
+            self._kinematics,
+        )
 
     def acquire_camera_frames(self) -> dict[str, ObservedFrame]:
         if self.env is None:
@@ -111,6 +138,62 @@ class KinderEnvironmentAdapter:
                       "spacing_m": inner.config.shelf_spacing},
         }
 
+    def offline_visibility_evidence(self, camera_id: str, calibration: dict,
+                                    ordinary_rgb):
+        """Evaluator-only PyBullet instance-ID mask aligned to ordinary RGB."""
+        if self.env is None or camera_id not in ("base", "wrist"):
+            raise ValueError("reset first; expected base or wrist camera")
+        import numpy as np
+        import pybullet as p
+        from scipy.spatial.transform import Rotation
+
+        inner = self.env.unwrapped._object_centric_env
+        position = np.asarray(calibration["world_position_m"])
+        rotation = Rotation.from_quat(calibration["world_quaternion_xyzw"]).as_matrix()
+        view = p.computeViewMatrix(
+            cameraEyePosition=position.tolist(),
+            cameraTargetPosition=(position - rotation[:, 2]).tolist(),
+            cameraUpVector=rotation[:, 1].tolist(),
+            physicsClientId=inner.physics_client_id,
+        )
+        width, height = calibration["width_px"], calibration["height_px"]
+        projection = p.computeProjectionMatrixFOV(
+            fov=calibration["fov_vertical_deg"], aspect=width / height,
+            nearVal=0.1, farVal=100.0, physicsClientId=inner.physics_client_id,
+        )
+        _, _, rgba, _, segmentation = p.getCameraImage(
+            width=width, height=height, viewMatrix=view,
+            projectionMatrix=projection, renderer=p.ER_BULLET_HARDWARE_OPENGL,
+            flags=p.ER_SEGMENTATION_MASK_OBJECT_AND_LINKINDEX,
+            physicsClientId=inner.physics_client_id,
+        )
+        rendered_rgb = np.asarray(rgba).reshape(height, width, 4)[:, :, :3]
+        if not np.array_equal(rendered_rgb, ordinary_rgb):
+            raise RuntimeError("offline mask render differs from saved ordinary RGB")
+        ids = np.asarray(segmentation).reshape(height, width) & ((1 << 24) - 1)
+        result = {}
+        for name, body_id in (("cube0", inner._cubes["cube0"]),
+                              ("shelf", inner._shelf_id)):
+            ys, xs = np.where(ids == body_id)
+            result[name] = {
+                "visible_pixels": int(len(xs)),
+                "visible_bbox_px": None if len(xs) == 0 else
+                    [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
+                "body_id_evaluator_only": int(body_id),
+            }
+        # create_pybullet_shelf creates layer links 0..3; layer 1 is the first
+        # raised placement surface. The segmentation high bits encode link+1.
+        shelf_id = inner._shelf_id
+        layer_mask = (ids == shelf_id) & ((np.asarray(segmentation).reshape(height, width) >> 24) - 1 == 1)
+        ys, xs = np.where(layer_mask)
+        result["shelf_first_placement_layer"] = {
+            "visible_pixels": int(len(xs)),
+            "visible_bbox_px": None if len(xs) == 0 else
+                [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
+            "link_index_evaluator_only": 1,
+        }
+        return result
+
     def render_offline_marker(self, camera_id: str, world_position: tuple[float, float, float],
                               radius: float = 0.008):
         """Render one temporary evaluator-only magenta sphere."""
@@ -182,6 +265,10 @@ class KinderEnvironmentAdapter:
                 "control_api": "ConstantObjectKinDEREnv.step; no direct set_joints"}
 
     def close(self) -> None:
+        if self._kinematics is not None:
+            self._kinematics.close()
+            self._kinematics = None
         if self.env is not None:
             self.env.close()
             self.env = None
+        self.robot_state = None
