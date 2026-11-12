@@ -180,6 +180,7 @@ def run_seed(seed: int, out: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", type=Path, required=True)
+    parser.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     repo = Path(__file__).resolve().parents[2]
@@ -189,7 +190,7 @@ def main() -> None:
         "experiments/w08/run_e1db_visibility_gate.py",
     )
     manifest = {
-        "experiment": "E1d-B", "env_id": ENV_ID, "seeds": list(SEEDS),
+        "experiment": "E1d-B", "env_id": ENV_ID, "seeds": list(args.seeds),
         "source_commits": {"homeostasis_input": head(repo),
                            "kindergarden": head(repo.parent / "kindergarden"),
                            "kinder_baselines": head(repo.parent / "kinder-baselines")},
@@ -212,7 +213,7 @@ def main() -> None:
     }
     path = args.out_dir / "manifest.json"
     try:
-        for seed in SEEDS:
+        for seed in args.seeds:
             manifest["records"].append(run_seed(seed, args.out_dir))
             path.write_text(json.dumps(manifest, indent=2) + "\n")
     except Exception as error:

@@ -52,6 +52,18 @@ class ObjectEstimate:
 
 
 @dataclass
+class PlacementSurfaceEstimate:
+    """Task surface; ``None`` means RGB did not support metric reconstruction."""
+
+    surface_id: str
+    center_m: Optional[np.ndarray]
+    normal_world: Optional[np.ndarray]
+    confidence: float
+    is_unknown: bool = True
+    failure_reason: Optional[str] = None
+
+
+@dataclass
 class SceneEstimate:
     """Estimated scene from one or more ObservedFrames.
 
@@ -64,3 +76,4 @@ class SceneEstimate:
     unobserved_object_ids: list[str] = field(default_factory=list)
     source_frame_ids: list[str] = field(default_factory=list)
     estimator_id: str = "unknown"
+    placement_surfaces: list[PlacementSurfaceEstimate] = field(default_factory=list)
