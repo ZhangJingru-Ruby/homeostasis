@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 
 from homeostasis.adapters.kinder import KinderEnvironmentAdapter
+from homeostasis.core.types import ObservedFrame
 
 
 def git_head(repo: Path) -> str:
@@ -33,6 +34,12 @@ def main() -> None:
     try:
         adapter.reset(args.seed)
         frames = adapter.acquire_camera_frames()
+        frames["overview"] = ObservedFrame(
+            image_rgb=adapter.acquire_offline_overview(), depth=None,
+            camera_id="overview", intrinsics=None, cam_to_world=None,
+            cam_to_world_source="evaluator_only", timestamp=0.0,
+            frame_convention="unknown",
+        )
     finally:
         adapter.close()
 
@@ -73,7 +80,7 @@ def main() -> None:
         "env_id": env_id,
         "seed": args.seed,
         "capture_step": 0,
-        "camera_api": "env.unwrapped._object_centric_env.render_all_cameras()",
+        "camera_api": "KinderEnvironmentAdapter base/wrist render methods plus offline overview",
         "camera_api_stability": (
             "private wrapper attribute; verified only at pinned kindergarden commit"
         ),
