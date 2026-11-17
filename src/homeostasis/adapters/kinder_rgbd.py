@@ -162,6 +162,30 @@ def acquire_rgbd_frames(adapter, kinematics) -> dict[str, RGBDFrame]:
     return frames
 
 
+def robot_self_mask(kinematics, state, frame: RGBDFrame, tol_m: float = 0.03,
+                    dilate_px: int = 2) -> np.ndarray:
+    """Pixels explained by the robot's OWN body (W09 P1 self-filter).
+
+    Uses only robot self-knowledge: the independent robot-only URDF instance in
+    ``PinnedRobotKinematics`` posed from whitelisted proprioception, rendered from
+    the estimator-facing camera pose. No simulator scene, object, or segmentation
+    access. Finger joints are not whitelisted and use the URDF default, hence the
+    depth tolerance + dilation.
+    """
+    import pybullet as p
+    from scipy.ndimage import binary_dilation
+    from scipy.spatial.transform import Rotation
+
+    kinematics.camera_calibration(state)  # poses the robot-only instance (base + 7 joints)
+    h, w = frame.depth_m.shape
+    fov = float(np.degrees(2 * np.arctan(h / 2 / frame.intrinsics[1, 1])))
+    quat = Rotation.from_matrix(frame.cam_to_world[:3, :3]).as_quat()
+    _, robot_depth, _ = render_camera_rgbd(kinematics._client, frame.cam_to_world[:3, 3], quat,
+                                           w, h, fov)
+    mask = (robot_depth < FAR_M * 0.99) & (robot_depth <= frame.depth_m + tol_m)
+    return binary_dilation(mask, iterations=dilate_px) if dilate_px else mask
+
+
 def evaluator_segmentation(adapter, camera_id: str) -> np.ndarray:
     """ORACLE, evaluator-only: PyBullet object+link segmentation for one camera."""
     inner = adapter.env.unwrapped._object_centric_env
