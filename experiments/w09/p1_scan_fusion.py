@@ -7,9 +7,11 @@ adapters/tiptop_h5.py), which never read it.
 
 Usage (from code/homeostasis):
   .venv/bin/python experiments/w09/p1_scan_fusion.py --out <W09>/experiments/P1 [--seeds 0 1 2]
+  [--protocol W09-P1-D6r|W09-P2-D6r2]   (P2a: default = frozen P1 protocol)
 """
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import subprocess
@@ -28,7 +30,7 @@ from homeostasis.adapters.kinder_proprioception import PinnedRobotKinematics  # 
 from homeostasis.adapters.kinder_rgbd import backproject, evaluator_segmentation  # noqa: E402
 from homeostasis.adapters.tiptop_h5 import read_view_h5, write_view_h5  # noqa: E402
 from homeostasis.perception.fusion import fuse_scan  # noqa: E402
-from homeostasis.perception.scan import ScanProtocol, run_active_scan, valid_mask, view_mask  # noqa: E402
+from homeostasis.perception.scan import PROTOCOLS, ScanProtocol, run_active_scan, valid_mask, view_mask  # noqa: E402
 from p0_render_check import box_abs_sdf, link_boxes  # noqa: E402
 
 ENV_ID = "kinder/KinematicShelf3D-o1-v0"
@@ -118,7 +120,7 @@ def plot_map(fused, boxes, base_xy, out: Path, seed: int) -> None:
     plt.close(fig)
 
 
-def run_seed(seed: int, args, kin, data: Path, viz: Path) -> dict:
+def run_seed(seed: int, args, kin, data: Path, viz: Path, protocol: ScanProtocol = ScanProtocol()) -> dict:
     t0 = time.time()
     adapter = KinderEnvironmentAdapter(ENV_ID)
     adapter.reset(seed)
@@ -146,7 +148,7 @@ def run_seed(seed: int, args, kin, data: Path, viz: Path) -> dict:
                                "scene_px_removed_by_selffilter": int(((lab != 3) & depth_ok & selfm).sum()),
                                "valid_depth_px": int(view_mask(view, cam).sum())})
 
-    bundle = run_active_scan(adapter, kin, ScanProtocol(), on_view=on_view, on_step=on_step)
+    bundle = run_active_scan(adapter, kin, protocol, on_view=on_view, on_step=on_step)
     fused = fuse_scan(bundle, voxel_m=0.01)
     boxes = oracle.boxes()
 
@@ -254,7 +256,9 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--protocol", choices=list(PROTOCOLS), default="W09-P1-D6r")
     args = ap.parse_args()
+    protocol = PROTOCOLS[args.protocol]
     if any(s >= 10 for s in args.seeds):
         raise SystemExit("held-out seeds 10-19 are not allowed in P1")
     data, viz = args.out / "data", args.out / "viz"
@@ -264,13 +268,13 @@ def main() -> None:
     kin = PinnedRobotKinematics()
     results = []
     for seed in args.seeds:
-        r = run_seed(seed, args, kin, data, viz)
+        r = run_seed(seed, args, kin, data, viz, protocol)
         results.append(r)
         print(json.dumps({k: r[k] for k in ("seed", "controls", "coverage", "map",
                                              "h5_roundtrip_max_abs", "elapsed_s")}), flush=True)
     kin.close()
     meta = {"spec": "weeks/W09_2026-11-23_perception-integration/sessions/2026-11-17_spec_p1-scan-fusion.md",
-            "env_id": ENV_ID, "protocol": ScanProtocol().__dict__,
+            "env_id": ENV_ID, "protocol": dataclasses.asdict(protocol),
             "homeostasis_head": git_head(root), "kindergarden_head": git_head(root.parent / "kindergarden")}
     (args.out / "metrics.json").write_text(json.dumps({"meta": meta, "results": results}, indent=1))
 
