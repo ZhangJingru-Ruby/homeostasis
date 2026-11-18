@@ -36,15 +36,18 @@ P3_DEV = ROOT.parents[1] / "weeks" / "W09_2026-11-23_perception-integration" / "
 POSE_AXES = {"x": 0, "y": 1, "z": 2}
 CFG_FIELDS = {"s": "shelf_spacing", "h": "shelf_height", "w": "shelf_width", "d": "shelf_depth",
               "support": "shelf_support_width"}
-PARAMS = ("z", "s", "h", "x", "y", "w", "d", "support")
-DZ_GAIN = {"z": 1.0, "s": 2.0, "h": 2.5}  # place-height error per unit belief error (spec fact 3, H1)
+CUBE_AXES = {"hx": 0, "hy": 1, "hz": 2}  # E1b: cube half extents (obs cube0.half_extent_* and config.block_half_extents)
+PARAMS = ("z", "s", "h", "x", "y", "w", "d", "support", "hx", "hy", "hz")
+DZ_GAIN = {"z": 1.0, "s": 2.0, "h": 2.5, "hx": 1.0}  # place-height error per unit belief error (spec fact 3 H1; E1b H4)
 VERT_MM = (1, 2, 3, 5, 10)
 LAT_MM = (10, 20, 50)
+CUBE_MM = (1, 2, 3)
 GRIDS = {
     "A1": [{}] + [{p: sg * m} for p in ("z", "s", "h") for m in VERT_MM for sg in (-1, 1)]
           + [{p: sg * m} for p in ("w", "d", "x", "y") for m in LAT_MM for sg in (-1, 1)]
           + [{"support": sg * 5} for sg in (-1, 1)],
     "A2": [{"s": 5, "z": -10}, {"h": 4, "z": -10}, {"s": -5, "z": 10}],  # predicted dz = 0 each
+    "E1b": [{p: sg * m} for p in ("hx", "hy", "hz") for m in CUBE_MM for sg in (-1, 1)] + [{"z": -3, "hx": 3}],
 }
 P3_DEV_R1 = {0: ("8fe33a4f9547", 208), 1: ("7e168c7f18cb", 210), 2: ("05fa1589dbea", 185)}  # runs_v2
 
@@ -82,18 +85,24 @@ def planner_belief(cell: dict, obs: np.ndarray, space):
     idx = field_index(space)
     plan_obs = np.array(obs, copy=True)
     pos = list(base.shelf_pose.position)
+    half = list(base.block_half_extents)
     repl: dict = {}
     for p, mm in cell.items():
         d = mm / 1000.0
         if p in POSE_AXES:
             pos[POSE_AXES[p]] += d
             plan_obs[idx[("shelf", f"pose_{p}")]] += d
+        elif p in CUBE_AXES:
+            half[CUBE_AXES[p]] += d
+            plan_obs[idx[("cube0", f"half_extent_{'xyz'[CUBE_AXES[p]]}")]] += d
         elif p in CFG_FIELDS:
             repl[CFG_FIELDS[p]] = getattr(base, CFG_FIELDS[p]) + d
         else:
             raise KeyError(p)
     if any(p in POSE_AXES for p in cell):
         repl["shelf_pose"] = Pose(tuple(pos), base.shelf_pose.orientation)
+    if any(p in CUBE_AXES for p in cell):
+        repl["block_half_extents"] = tuple(half)
     config = dataclasses.replace(base, **repl)
     diff = {f.name: [repr(getattr(base, f.name)), repr(getattr(config, f.name))]
             for f in dataclasses.fields(base) if getattr(base, f.name) != getattr(config, f.name)}

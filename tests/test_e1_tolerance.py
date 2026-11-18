@@ -21,7 +21,7 @@ def env_obs():
 
 
 def test_grid_sizes_and_names_roundtrip():
-    assert len(E.GRIDS["A1"]) == 57 and len(E.GRIDS["A2"]) == 3
+    assert len(E.GRIDS["A1"]) == 57 and len(E.GRIDS["A2"]) == 3 and len(E.GRIDS["E1b"]) == 19
     names = [E.cell_name(c) for g in E.GRIDS.values() for c in g]
     assert len(set(names)) == len(names)
     for g in E.GRIDS.values():
@@ -33,7 +33,8 @@ def test_predicted_dz():
     assert E.predicted_dz_mm({}) == 0.0
     assert E.predicted_dz_mm({"s": 1}) == 2.0 and E.predicted_dz_mm({"h": 2}) == 5.0
     assert all(E.predicted_dz_mm(c) == 0.0 for c in E.GRIDS["A2"])
-    assert E.predicted_dz_mm({"x": 10}) is None
+    assert E.predicted_dz_mm({"x": 10}) is None and E.predicted_dz_mm({"hy": 1}) is None
+    assert E.predicted_dz_mm({"hx": 2}) == 2.0 and E.predicted_dz_mm({"z": -3, "hx": 3}) == 0.0
 
 
 def test_control_is_identity(env_obs):
@@ -44,7 +45,7 @@ def test_control_is_identity(env_obs):
     assert diff == {"config": {}, "obs": {}}
 
 
-@pytest.mark.parametrize("cell", [c for c in E.GRIDS["A1"] if c])
+@pytest.mark.parametrize("cell", [c for c in E.GRIDS["A1"] + E.GRIDS["E1b"] if len(c) == 1])
 def test_single_factor_changes_one_field(env_obs, cell):
     space, obs = env_obs
     (p, mm), = cell.items()
@@ -56,6 +57,15 @@ def test_single_factor_changes_one_field(env_obs, cell):
         ax = E.POSE_AXES[p]
         assert config.shelf_pose.position[ax] == pytest.approx(Shelf3DEnvConfig().shelf_pose.position[ax] + mm / 1000)
         o0, o1 = diff["obs"][f"shelf.pose_{p}"]
+        assert o1 - o0 == pytest.approx(mm / 1000, abs=1e-6)
+    elif p in E.CUBE_AXES:
+        from kinder.envs.kinematic3d.shelf3d import Shelf3DEnvConfig
+        ax = E.CUBE_AXES[p]
+        assert set(diff["config"]) == {"block_half_extents"}
+        assert set(diff["obs"]) == {f"cube0.half_extent_{'xyz'[ax]}"}
+        assert config.block_half_extents[ax] == pytest.approx(Shelf3DEnvConfig().block_half_extents[ax] + mm / 1000)
+        o0, o1 = diff["obs"][f"cube0.half_extent_{'xyz'[ax]}"]
+        assert o0 == pytest.approx(Shelf3DEnvConfig().block_half_extents[ax], abs=1e-6)  # obs default == config default
         assert o1 - o0 == pytest.approx(mm / 1000, abs=1e-6)
     else:
         assert set(diff["config"]) == {E.CFG_FIELDS[p]} and diff["obs"] == {}
