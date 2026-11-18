@@ -31,7 +31,12 @@ from cutamp.cost_reduction import CostReducer
 from cutamp.envs import TAMPEnvironment
 from cutamp.robots import load_robot_container
 from cutamp.scripts.utils import default_constraint_to_mult, default_constraint_to_tol, setup_logging
-from cutamp.tamp_domain import Holding
+from cutamp.tamp_domain import HandEmpty, Holding, On
+
+GOALS = {  # v1.1 = holding; v1.2 = on_floor (single-factor amendment, spec v1.2)
+    "holding": lambda: frozenset({Holding.ground("cube0")}),
+    "on_floor": lambda: frozenset({On.ground("cube0", "floor"), HandEmpty.ground()}),
+}
 from cutamp.tamp_world import TAMPWorld
 from cutamp.utils.common import get_world_cfg
 
@@ -61,7 +66,7 @@ def T(R=np.eye(3), t=(0, 0, 0)) -> np.ndarray:
     return M
 
 
-def build_env(f: dict) -> tuple[TAMPEnvironment, np.ndarray]:
+def build_env(f: dict, goal: str = "holding") -> tuple[TAMPEnvironment, np.ndarray]:
     x, y, th = f["robot.pos_base_x"], f["robot.pos_base_y"], f["robot.pos_base_rot"]
     Rz = np.array([[math.cos(th), -math.sin(th), 0], [math.sin(th), math.cos(th), 0], [0, 0, 1]])
     world_from_arm = T(Rz, (x, y, 0.0)) @ T(t=BASE_TO_ARM)
@@ -91,7 +96,7 @@ def build_env(f: dict) -> tuple[TAMPEnvironment, np.ndarray]:
                T(quat_xyzw_to_R(cq), (f["cube0.pose_x"], f["cube0.pose_y"], f["cube0.pose_z"])))
     env = TAMPEnvironment(name="s2_g2lite_seed0_privileged", movables=[cube], statics=statics,
                           type_to_objects={"Movable": [cube], "Surface": [floor]},
-                          goal_state=frozenset({Holding.ground("cube0")}))
+                          goal_state=GOALS[goal]())
     return env, world_from_arm
 
 
@@ -101,17 +106,18 @@ def main() -> None:
     ap.add_argument("--post_scan", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--goal", choices=sorted(GOALS), default="holding")
     args = ap.parse_args()
     setup_logging()
     ks.register()
     ta = TensorDeviceType()
     f = json.loads(args.pick_state.read_text())["pick"]["pre_grasp_fields"]
     q_init = json.loads(args.post_scan.read_text())["arm_joints_rad"]
-    env, world_from_arm = build_env(f)
+    env, world_from_arm = build_env(f, args.goal)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "scene_arm_frame.json").write_text(json.dumps(
         {"label": "PRIVILEGED (KinDER obs + Shelf3DEnvConfig dims)", "world_from_arm": world_from_arm.tolist(),
-         "q_init": q_init, "objects": [{"name": o.name, "dims": o.dims, "pose_wxyz": o.pose}
+         "q_init": q_init, "goal": args.goal, "goal_atoms": sorted(map(str, env.goal_state)), "objects": [{"name": o.name, "dims": o.dims, "pose_wxyz": o.pose}
                                        for o in env.movables + env.statics]}, indent=1))
     container = load_robot_container(ks.NAME, ta)
     probe = TAMPWorld(env, ta, robot=container, q_init=ta.to_device(q_init),
@@ -122,7 +128,7 @@ def main() -> None:
     for seed in args.seeds:
         # Fresh env per seed: upstream run_cutamp (algorithm.py:633, injected motion_gen path) extends
         # env.movables in place via get_world_cfg, so an env object must not be reused across runs.
-        env, _ = build_env(f)
+        env, _ = build_env(f, args.goal)
         torch.manual_seed(seed), np.random.seed(seed), random.seed(seed)
         config = TAMPConfiguration(robot=ks.NAME, grasp_dof=4, curobo_plan=True, max_loop_dur=120.0,
                                    enable_visualizer=False, rr_spawn=False, experiment_root=str(args.out))
