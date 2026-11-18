@@ -6,6 +6,8 @@
   python experiments/w09/run_episode.py --out <dir> --preset E1 --cache-root <P3/dev> --seeds 0 --cells ctrl z+5 hx-3
   # explicit configs: JSON list of {"name": ..., "config": {EpisodeConfig fields}}
   python experiments/w09/run_episode.py --out <dir> --config configs.json
+  # live scans only (shared data for several arms): <out>/data/seed<N>/
+  python experiments/w09/run_episode.py --out <root> --config scan_configs.json --scan-only
 Episode directories: <out>/<seed><N>_<arm>[_<cell>]/result.json (+ scene.json for perceived arms, data/ for live scans).
 Live detection (paid) is never enabled from this CLI.
 """
@@ -42,6 +44,17 @@ def job(item) -> dict:
     return run_episode(cfg, Path(item["out"]), frame_fn=camera_strip)
 
 
+def job_scan(item) -> dict:
+    """--scan-only: live D6r2 scan of the configured real env into <out>/data/seed<N>/ (shared by all arms)."""
+    from homeostasis.pipeline.config import EpisodeConfig
+    from homeostasis.pipeline.episode import live_scan
+    cfg = EpisodeConfig.from_dict(item["config"]).resolved()
+    d = Path(item["out"]) / "data" / f"seed{cfg.seed}"
+    info = live_scan(cfg, d)
+    (d / "scan_config.json").write_text(json.dumps({"config": cfg.to_dict(), **info}, indent=1))
+    return {"seed": cfg.seed, "arm": "scan", "outcome": "scanned", "steps": info["n_actions"]}
+
+
 def build_jobs(a) -> list[dict]:
     items = []
     if a.config:
@@ -72,13 +85,16 @@ def main() -> None:
     ap.add_argument("--cells", nargs="+", default=["ctrl"])
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--video", action="store_true")
+    ap.add_argument("--scan-only", action="store_true", help="with --config: live scans into <out>/data/seed<N>/")
     a = ap.parse_args()
     if not (a.preset or a.config):
         ap.error("need --preset or --config")
     items = build_jobs(a)
+    if a.scan_only:
+        items = [{"config": it["config"], "out": str(a.out)} for it in items]
     t0 = time.time()
     with mp.get_context("spawn").Pool(min(a.workers, len(items)), maxtasksperchild=1) as pool:
-        for r in pool.imap_unordered(job, items):
+        for r in pool.imap_unordered(job_scan if a.scan_only else job, items):
             m = r.get("metrics", {})
             print(r["seed"], r["arm"], r.get("outcome"), r.get("steps"), (r.get("plan_actions_sha256") or "-")[:12],
                   m.get("release_gap_mm"), m.get("n_reverts_plan_exec"), r.get("exception", "")[:120], flush=True)
