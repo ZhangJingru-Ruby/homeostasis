@@ -163,6 +163,62 @@ class OpenAIDetector:
         return {"bboxes": bboxes, "atoms": atoms, "status": status, "meta": rec}
 
 
+# ---------------------------------------------------------------------------- Gemini-ER
+GEMINI_ER2_PRICE = Price(input_per_tok=1.00e-6, output_per_tok=5.00e-6)  # incl. thinking; to 2026-12-31
+
+
+class GeminiDetector:
+    """TiPToP's own ``detect_and_translate`` call (contents [image, prompt],
+    temperature None, thinking budget) re-issued here only to read usage for the
+    cost ledger; parsing is TiPToP's ``_parse_response``."""
+
+    name = "gemini"
+
+    def __init__(self, model: str, ledger: CostLedger, price: Price = GEMINI_ER2_PRICE,
+                 thinking_budget: int = 0, est_cost_per_call: float = 0.02):
+        from google import genai
+        self.client = genai.Client()
+        self.model, self.ledger, self.price = model, ledger, price
+        self.thinking_budget, self.est = thinking_budget, est_cost_per_call
+
+    def detect(self, rgb: np.ndarray, instruction: str, image_id: str = "") -> dict:
+        from google.genai import types
+        from tiptop.perception.gemini import _parse_response
+        prompt, prompt_sha = tiptop_prompt(instruction)
+        img = resize_like_tiptop(rgb)
+        self.ledger.reserve(self.est)
+        t0 = time.perf_counter()
+        rec = {"image_id": image_id, "model": self.model, "thinking_budget": self.thinking_budget,
+               "prompt_sha256": prompt_sha, "cost_usd": 0.0}
+        try:
+            resp = self.client.models.generate_content(
+                model=self.model, contents=[img, prompt],
+                config=types.GenerateContentConfig(
+                    temperature=None, thinking_config=types.ThinkingConfig(thinking_budget=self.thinking_budget)))
+        except Exception as e:
+            rec.update(status="transport_error", error=repr(e)[:500], latency_s=time.perf_counter() - t0)
+            self.ledger.settle(self.est, rec)
+            return {"bboxes": [], "atoms": [], "status": "transport_error", "meta": rec}
+        u = resp.usage_metadata
+        n_in = u.prompt_token_count or 0
+        n_out = (u.candidates_token_count or 0) + (getattr(u, "thoughts_token_count", None) or 0)
+        rec.update(latency_s=time.perf_counter() - t0, response_id=getattr(resp, "response_id", None),
+                   model_version=getattr(resp, "model_version", None), input_tokens=n_in, output_tokens=n_out,
+                   reasoning_tokens=getattr(u, "thoughts_token_count", None),
+                   cost_usd=n_in * self.price.input_per_tok + n_out * self.price.output_per_tok,
+                   raw_text=resp.text)
+        try:
+            bboxes, atoms = _parse_response(resp.text or "")
+            status = "ok"
+        except Exception as e:
+            bboxes, atoms, status = [], [], "parse_error"
+            rec["error"] = repr(e)[:300]
+        rec["status"] = status
+        self.ledger.settle(self.est, rec)
+        bboxes, atoms = sanitize(bboxes, atoms)
+        return {"bboxes": bboxes, "atoms": atoms, "status": status, "meta": rec}
+
+
 # ---------------------------------------------------------------------------- OWLv2
 def owl_boxes_to_box2d(cxcywh_norm: np.ndarray, img_w: int, img_h: int) -> np.ndarray:
     """OWLv2 pred_boxes (cx, cy, w, h) normalized to the bottom/right-padded square of

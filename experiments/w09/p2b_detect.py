@@ -31,7 +31,8 @@ OPENAI_MODEL = "gpt-5.5-2026-04-23"
 CAP_USD = 2.00
 OWL = {"owlv2-large-patch14-ensemble": ("google/owlv2-large-patch14-ensemble", "95e26936e865f87db1742128404b3c035d47d89d"),
        "owlv2-base-patch16-ensemble": ("google/owlv2-base-patch16-ensemble", "cfd3195ba4ea9592eec887ded089f4c08eff231d")}
-ARMS = ("openai", *OWL)
+GEMINI_MODEL = "gemini-robotics-er-2-preview"  # amendment C' (ER-1.6 retired)
+ARMS = ("gemini", "openai", *OWL)
 W, H = 640, 360
 
 
@@ -178,6 +179,71 @@ def stage_openai(root: Path, probe: bool) -> None:
     print(stats, f"spent ${det.ledger.spent:.3f}")
 
 
+def stage_gemini(root: Path, probe: bool) -> None:
+    """Amendment C' (beb7707): Gemini-ER-2-preview, same images / process as OpenAI."""
+    from homeostasis.perception.detect import CostCapReached, CostLedger, GeminiDetector
+    rows = openai_rows(load_index(root))
+    gdir = res_dir(root) / "gemini"
+    gdir.mkdir(exist_ok=True)
+    cfg_p = res_dir(root) / "gemini_config.json"
+
+    def path(r):
+        return gdir / (r["key"].replace("/", "__") + ".json")
+
+    def det(budget, est):
+        return GeminiDetector(GEMINI_MODEL, CostLedger(res_dir(root) / "gemini_ledger.jsonl", CAP_USD),
+                              thinking_budget=budget, est_cost_per_call=est)
+
+    if probe:
+        r = rows[0]  # same probe image as OpenAI (index order, no evaluator info)
+        for budget in (0, 128, 512):
+            res = det(budget, 0.02).detect(view(root, r)["rgb"], INSTRUCTION, r["key"])
+            err = res["meta"].get("error", "")
+            if res["status"] == "transport_error" and "think" in err.lower():
+                print("thinking_budget", budget, "rejected:", err[:200])
+                continue
+            break
+        m = res["meta"]
+        print(json.dumps({k: m.get(k) for k in ("status", "thinking_budget", "model_version", "input_tokens",
+                                                 "output_tokens", "reasoning_tokens", "cost_usd", "latency_s")}))
+        if res["status"] != "ok":
+            print("raw:", (m.get("raw_text") or m.get("error", ""))[:600])
+            raise SystemExit(2)
+        path(r).write_text(json.dumps(res))
+        # OpenAI's probe under-predicted (negative view, short output) -> project with 3x output tokens
+        proj = (m["input_tokens"] * 1e-6 + 3 * m["output_tokens"] * 5e-6) * len(rows)
+        cfg = {"model": GEMINI_MODEL, "thinking_budget": m["thinking_budget"], "probe_cost_usd": m["cost_usd"],
+               "reserve_per_call_usd": round(max(3 * m["cost_usd"], 0.002), 6), "n_calls_planned": len(rows),
+               "projected_total_usd": proj, "cap_usd": CAP_USD}
+        cfg_p.write_text(json.dumps(cfg, indent=1))
+        print(f"projected total for {len(rows)} calls (3x output tokens): ${proj:.3f} (cap ${CAP_USD:.2f})")
+        if proj > CAP_USD:
+            print("PROJECTION EXCEEDS CAP -> stop and ask Ruby")
+            raise SystemExit(3)
+        return
+
+    cfg = json.loads(cfg_p.read_text())
+    d = det(cfg["thinking_budget"], cfg["reserve_per_call_usd"])
+    todo = [r for r in rows if not path(r).exists()]
+    print(f"{len(todo)} calls to make, spent so far ${d.ledger.spent:.3f}")
+
+    def one(r):
+        res = d.detect(view(root, r)["rgb"], INSTRUCTION, r["key"])
+        path(r).write_text(json.dumps(res))
+        return res["status"]
+
+    stats = {}
+    with cf.ThreadPoolExecutor(4) as ex:
+        for f in cf.as_completed([ex.submit(one, r) for r in todo]):
+            try:
+                s = f.result()
+            except CostCapReached as e:
+                s = "cap_reached"
+                print("CAP:", e)
+            stats[s] = stats.get(s, 0) + 1
+    print(stats, f"spent ${d.ledger.spent:.3f}")
+
+
 def arm_detections(root: Path, rows: list[dict]) -> dict:
     """arm -> key -> {"bboxes", "atoms", "status", "latency_s", "cost_usd"}"""
     from homeostasis.perception.detect import OWLv2Detector
@@ -191,14 +257,16 @@ def arm_detections(root: Path, rows: list[dict]) -> dict:
             d[r["key"]] = {"bboxes": bb, "atoms": at, "status": "ok", "latency_s": top1[r["key"]]["latency_s"],
                            "cost_usd": 0.0}
         out[name] = d
-    d = {}
-    for r in openai_rows(rows):
-        p = res_dir(root) / "openai" / (r["key"].replace("/", "__") + ".json")
-        if p.exists():
-            x = json.loads(p.read_text())
-            d[r["key"]] = {"bboxes": x["bboxes"], "atoms": x["atoms"], "status": x["status"],
-                           "latency_s": x["meta"].get("latency_s"), "cost_usd": x["meta"].get("cost_usd", 0.0)}
-    out["openai"] = d
+    for vlm in ("openai", "gemini"):
+        d = {}
+        for r in openai_rows(rows):
+            p = res_dir(root) / vlm / (r["key"].replace("/", "__") + ".json")
+            if p.exists():
+                x = json.loads(p.read_text())
+                d[r["key"]] = {"bboxes": x["bboxes"], "atoms": x["atoms"], "status": x["status"],
+                               "latency_s": x["meta"].get("latency_s"), "cost_usd": x["meta"].get("cost_usd", 0.0)}
+        if d:
+            out[vlm] = d
     return out
 
 
@@ -341,7 +409,7 @@ def select(arms: dict) -> dict:
     if not ok:
         return {"passes": passes, "chosen": None, "note": "no arm passes all gates -> STOP, Ruby decides"}
     best = max(arms[a]["primary_recall"]["rate"] for a in ok)
-    local = [a for a in ok if a != "openai" and arms[a]["primary_recall"]["rate"] >= best - M.LOCAL_PREF_MARGIN]
+    local = [a for a in ok if a not in ("openai", "gemini") and arms[a]["primary_recall"]["rate"] >= best - M.LOCAL_PREF_MARGIN]
     pool = local or ok
     key = lambda a: (arms[a]["strata"]["200-1500"]["rate"] if arms[a]["strata"]["200-1500"]["n"] else 0,  # noqa: E731
                      arms[a]["prec3d_1cm_median"] or 0, -(arms[a]["latency_median_s"] or 0))
@@ -416,13 +484,14 @@ def stage_viz(root: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("stage", choices=["owl", "calibrate", "openai", "sam", "evaluate", "viz"])
+    ap.add_argument("stage", choices=["owl", "calibrate", "openai", "gemini", "sam", "evaluate", "viz"])
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--probe", action="store_true")
     args = ap.parse_args()
     t0 = time.time()
     {"owl": lambda: stage_owl(args.root), "calibrate": lambda: stage_calibrate(args.root),
-     "openai": lambda: stage_openai(args.root, args.probe), "sam": lambda: stage_sam(args.root),
+     "openai": lambda: stage_openai(args.root, args.probe), "gemini": lambda: stage_gemini(args.root, args.probe),
+     "sam": lambda: stage_sam(args.root),
      "evaluate": lambda: stage_evaluate(args.root), "viz": lambda: stage_viz(args.root)}[args.stage]()
     print(f"{args.stage} done in {time.time() - t0:.1f}s")
 
