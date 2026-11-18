@@ -16,7 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2_check import actual_category, predict  # noqa: E402
+from e2_check import actual_category, match_rule, predict  # noqa: E402
 
 LEVELS = ["iid0", "iid1", "iid2", "iid5", "iid10", "iid20", "z2k1.5", "z2k3.0"]
 LABEL = {"iid0": "0", "iid1": "1", "iid2": "2", "iid5": "5", "iid10": "10", "iid20": "20", "z2k1.5": "k1.5", "z2k3.0": "k3"}
@@ -49,7 +49,7 @@ def main() -> None:
                      "shelf_xy_mm": round(math.hypot(dd("shelf.pose_x"), dd("shelf.pose_y")), 3),
                      "shelf_yaw_deg": round(math.degrees(2 * math.atan2(qz, qw)), 3), "g0": g0[r["seed"]],
                      "pred": pred, "gap": gap,
-                     "match": None if pred == "undetermined" or act in ("no_plan", "env_error", "missing") else pred == act,
+                     "match": match_rule(pred, act),
                      "gap_residual_mm": round(gap - (g0[r["seed"]] + dz), 3) if act == "clean_success" and gap is not None else None,
                      "exception": r.get("exception", "")[:120]})
     per = {}
@@ -103,7 +103,8 @@ def plot(e3: Path, res: dict) -> None:
     for k, (key, lab, mk) in enumerate((("official", "official success", "o"), ("clean", "clean success", "s"),
                                         ("on_top", "on top", "^"))):
         ys = [100 * per[lv][key] / per[lv]["n"] for lv in LEVELS]
-        ax.plot(xs, ys, marker=mk, color=C[k], lw=2, ms=7, label=lab)
+        ax.plot(xs[:6], ys[:6], marker=mk, color=C[k], lw=2, ms=7, label=lab)  # iid group
+        ax.plot(xs[6:], ys[6:], marker=mk, color=C[k], lw=2, ms=7)             # z^2 group (not connected)
     ax.axvline(5.5, color=GRID, lw=1)
     ax.set_xticks(xs, [LABEL[lv] for lv in LEVELS])
     ax.set_xlabel("iid σ (mm)            |   σ = k·z² (mm/m²)", color=INK2, fontsize=9.5)
@@ -115,14 +116,16 @@ def plot(e3: Path, res: dict) -> None:
     for k, (key, lab) in enumerate((("shelf_z_mm", "shelf z"), ("cx_mm", "cube center x"), ("hx_mm", "cube half-x"),
                                     ("dz_mm", "Δz (place height)"))):
         ys = [per[lv]["median_abs_mm"][key] for lv in LEVELS]
-        ax.plot(xs, ys, marker="o", color=C[k], lw=2, ms=6, label=lab)
+        ax.plot(xs[:6], ys[:6], marker="o", color=C[k], lw=2, ms=6, label=lab)
+        ax.plot(xs[6:], ys[6:], marker="o", color=C[k], lw=2, ms=6)
     ax.axhline(4.5, color="#d03b3b", lw=1, ls="--")
     ax.text(0, 4.7, "≈ window width (5 − g0)", fontsize=8, color=INK2)
     ax.axvline(5.5, color=GRID, lw=1)
-    ax.set_yscale("symlog", linthresh=1)
+    ax.set_yscale("log")
+    ax.set_ylim(0.2, 80)
     ax.set_xticks(xs, [LABEL[lv] for lv in LEVELS])
     ax.set_xlabel("iid σ (mm)            |   σ = k·z² (mm/m²)", color=INK2, fontsize=9.5)
-    ax.set_ylabel("median |belief − truth| (mm, symlog)", color=INK2, fontsize=9.5)
+    ax.set_ylabel("median |belief − truth| (mm, log)", color=INK2, fontsize=9.5)
     ax.legend(frameon=False, fontsize=8.5, labelcolor=INK2)
     ax.set_title("(b) which perception term grows", loc="left", fontsize=10.5, color=INK)
     ax = axs[2]
@@ -142,6 +145,10 @@ def plot(e3: Path, res: dict) -> None:
     ax.set_ylim(-7, 7)
     ax.text(-XL - 2.5, -6.6, "not released", fontsize=8, color=MUTED)
     mt = res["model_test"]
+    ax.legend(handles=[plt.Line2D([], [], marker="o", ls="", color=C[0], label="iid noise"),
+                       plt.Line2D([], [], marker="o", ls="", color=C[1], label="σ = k·z² noise"),
+                       plt.Line2D([], [], marker="X", ls="", color=MUTED, label="mismatch")],
+              loc="upper left", frameon=False, fontsize=8, labelcolor=INK2)
     ax.set_xlabel("predicted Δz = δz_shelf + δhx − δcx (mm; clipped ±25)", color=INK2, fontsize=9.5)
     ax.set_ylabel("measured release gap (mm)", color=INK2, fontsize=9.5)
     ax.set_title(f"(c) model test: {mt['matches']}/{mt['determinate']} determinate match ({mt['no_plan']} no-plan omitted)",

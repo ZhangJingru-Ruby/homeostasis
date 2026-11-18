@@ -58,6 +58,16 @@ def predict(dz: float, g0: float | None) -> str:
     return "undetermined"
 
 
+def match_rule(pred: str, act: str):
+    """Pre-registered rule: 'not_clean' (dz < 0) is any plan-found non-clean outcome (incl. release refused after
+    collision reverts); 'clean_success' and 'release_refused' must match exactly. No-plan / undetermined: no verdict."""
+    if pred == "undetermined" or act in ("no_plan", "env_error", "missing"):
+        return None
+    if pred == "not_clean":
+        return act != "clean_success"
+    return pred == act
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--e2", type=Path, required=True)
@@ -98,7 +108,7 @@ def main() -> None:
         row = {"v": e["v"], "seed": e["seed"], "dz_mm": round(dz, 3), "terms_mm": {"shelf_z": round(dz_shelf, 3),
                "2ds": round(2 * ds, 3), "2.5dh": round(2.5 * dh, 3), "hx": round(dhx, 3), "-cx": round(-dcx, 3)},
                "g0": g0, "g0_source": g0_src, "pred": pred, "actual": act, "gap": gap,
-               "match": None if pred == "undetermined" or act in ("no_plan", "env_error", "missing") else pred == act,
+               "match": match_rule(pred, act),
                "gap_residual_mm": round(gap - (g0 + dz), 3) if (act == "clean_success" and gap is not None and g0 is not None) else None}
         model.append(row)
         # only differing fields are logged ([truth, belief]); the true shelf yaw is 0 in E2 (qz 0, qw 1)
