@@ -126,3 +126,16 @@ def test_planner_belief_matches_e1(env_obs):
         cfg = EpisodeConfig(seed=0, arm="R1", planner_belief_delta_mm={k: float(v) for k, v in cell.items()}).resolved()
         o2, c2, _ = EP.planner_belief(cfg, obs, space, Shelf3DEnvConfig(), None)
         assert np.array_equal(o1, o2) and c1 == c2, cell
+
+
+@pytest.mark.parametrize("prm,field", [("cx", "pose_x"), ("cy", "pose_y"), ("cz", "pose_z")])
+def test_cube_center_belief_changes_only_that_obs_field(env_obs, prm, field):
+    from kinder.envs.kinematic3d.shelf3d import Shelf3DEnvConfig
+    from homeostasis.perception.perceived_state import field_index
+    space, obs = env_obs
+    cfg = EpisodeConfig(seed=0, arm="R1", planner_belief_delta_mm={prm: 2.0}).resolved()
+    o, c, _ = EP.planner_belief(cfg, obs, space, Shelf3DEnvConfig(), None)
+    idx = field_index(space)
+    changed = [k for k, i in idx.items() if o[i] != obs[i]]
+    assert changed == [("cube0", field)] and o[idx[("cube0", field)]] - obs[idx[("cube0", field)]] == pytest.approx(0.002, abs=1e-6)
+    assert c == Shelf3DEnvConfig()

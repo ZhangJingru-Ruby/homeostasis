@@ -36,6 +36,7 @@ REPO = Path(__file__).resolve().parents[3]
 PIXI_PY = REPO.parents[1] / "references" / "tiptop" / ".pixi" / "envs" / "default" / "bin" / "python"
 POSE_AXES = {"x": 0, "y": 1, "z": 2}
 CUBE_AXES = {"hx": 0, "hy": 1, "hz": 2}
+CUBE_CENTER = {"cx": "pose_x", "cy": "pose_y", "cz": "pose_z"}  # E1c: cube center belief (obs only)
 DIM_PARAMS = {"s": "shelf_spacing", "h": "shelf_height", "w": "shelf_width", "d": "shelf_depth",
               "support": "shelf_support_width"}
 
@@ -233,6 +234,8 @@ def planner_belief(cfg: EpisodeConfig, obs: np.ndarray, space, real_config, scen
         elif prm in CUBE_AXES:
             half[CUBE_AXES[prm]] += d
             plan_obs[idx[("cube0", f"half_extent_{'xyz'[CUBE_AXES[prm]]}")]] += d
+        elif prm in CUBE_CENTER:
+            plan_obs[idx[("cube0", CUBE_CENTER[prm])]] += d
         elif prm in DIM_PARAMS:
             repl[DIM_PARAMS[prm]] = getattr(base, DIM_PARAMS[prm]) + d
         else:

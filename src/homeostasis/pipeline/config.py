@@ -5,7 +5,7 @@ Arm defaults reproduce P3 (spec 2026-11-17 p3-closed-loop + D1/D2 amendment):
   R1u privileged after scan, unpatched                        R2  perceived (P2c v1.1) after scan, D1 patched
   R2f perceived, frozen v1.0 (no shelf front rule), unpatched
 Experiment hooks (all default to "off", which is byte-identical to P3):
-  planner_belief_delta_mm  E1: perturb the planner's belief only (shelf z/x/y, s/h/w/d/support, cube hx/hy/hz; mm)
+  planner_belief_delta_mm  E1: perturb the planner's belief only (shelf z/x/y, s/h/w/d/support, cube hx/hy/hz, cube center cx/cy/cz; mm)
   env_overrides            E2: Shelf3DEnvConfig fields of the REAL env (shelf_pose as {"position", "quat_xyzw"})
   planner_dims             "true" (real env dims) | "default" (D3a prior); None = arm default
   depth_noise              E3: noise on the depth images used by scene estimation (perceived arms only)
