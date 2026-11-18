@@ -69,3 +69,13 @@ def test_config_override():
     cfg = P.perceived_config(SCENE)
     assert tuple(cfg.shelf_pose.position) == pytest.approx((2.002, 2.4, 0.023))
     assert cfg.block_half_extents == pytest.approx((0.051, 0.026, 0.027))
+
+
+def test_planner_patch_idempotent():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "experiments" / "w09"))
+    import p3_planner_patch
+    a = p3_planner_patch.apply()
+    b = p3_planner_patch.apply()  # second call must not re-inspect the exec'd method
+    assert a == b and a["original_sha256"] != a["patched_sha256"]

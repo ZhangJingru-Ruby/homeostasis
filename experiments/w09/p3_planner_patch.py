@@ -28,6 +28,8 @@ def apply() -> dict:
     from kinder_models.kinematic3d.shelf3d import parameterized_skills as m
     assert abs(Shelf3DEnvConfig().shelf_pose.position[2] - DEFAULT_SHELF_Z) < 1e-12
     cls = m.GroundPlaceController
+    if getattr(cls, "_w09_p3_patch", None):  # idempotent (pool workers may run several jobs)
+        return cls._w09_p3_patch
     raw = inspect.getsource(cls.step)
     if raw.count(ORIG) != 1:
         raise RuntimeError("place-height code not found exactly once; KinDER skill changed")
@@ -35,6 +37,7 @@ def apply() -> dict:
     ns: dict = {}
     exec(compile(src, f"<w09_p3_patch:{m.__file__}>", "exec"), m.__dict__, ns)  # noqa: S102
     cls.step = ns["step"]
-    return {"patched": "kinder_models.kinematic3d.shelf3d.parameterized_skills.GroundPlaceController.step",
+    cls._w09_p3_patch = {"patched": "kinder_models.kinematic3d.shelf3d.parameterized_skills.GroundPlaceController.step",
             "original_sha256": hashlib.sha256(raw.encode()).hexdigest(),
             "patched_sha256": hashlib.sha256(src.encode()).hexdigest()}
+    return cls._w09_p3_patch

@@ -290,7 +290,7 @@ def main() -> None:
         for s in a.seeds:
             estimate(a.root, s)
         jobs = [{"seed": s, "arm": arm, "root": str(a.root), "runs": a.runs} for s in a.seeds for arm in a.arms]
-        with mp.get_context("spawn").Pool(min(a.workers, len(jobs))) as pool:
+        with mp.get_context("spawn").Pool(min(a.workers, len(jobs)), maxtasksperchild=1) as pool:  # one job per process
             for r in pool.imap_unordered(run_arm, jobs):
                 print(r["seed"], r["arm"], r.get("outcome"), r.get("steps"), r.get("planning_time_s"),
                       r.get("exception", "")[:120], flush=True)
