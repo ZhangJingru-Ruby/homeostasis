@@ -48,12 +48,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--p2b", type=Path, default=None)
+    ap.add_argument("--no-cache", action="store_true", help="P3 held-out: fresh detector calls only")
+    ap.add_argument("--cap", type=float, default=CAP_USD)
     args = ap.parse_args()
     t0 = time.time()
-    cache = p2b_cache(args.p2b or args.root.parent / "P2b")
+    cache = {} if args.no_cache else p2b_cache(args.p2b or args.root.parent / "P2b")
     print("P2b cache entries:", len(cache))
     (args.root / "results").mkdir(exist_ok=True)
-    det = GeminiDetector(MODEL, CostLedger(args.root / "results" / "gemini_ledger.jsonl", CAP_USD),
+    det = GeminiDetector(MODEL, CostLedger(args.root / "results" / "gemini_ledger.jsonl", args.cap),
                          thinking_budget=THINKING_BUDGET, est_cost_per_call=0.006)
     units = sorted(d.name for d in (args.root / "data").iterdir() if d.is_dir())
     stats = {"cached": 0, "called": 0, "cap": 0, "boxes": 0}

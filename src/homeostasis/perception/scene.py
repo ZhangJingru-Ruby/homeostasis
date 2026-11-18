@@ -41,6 +41,7 @@ class SceneParams:
     seed: int = 0
     use_self_mask: bool = True   # ablation switch (post-hoc, dev only)
     use_floor_band: bool = True  # ablation switch (post-hoc, dev only)
+    shelf_front_rule: bool = True  # v1.1 (Ruby D2 2026-11-17); False reproduces frozen v1.0
 
 
 @dataclass(frozen=True)
@@ -361,7 +362,8 @@ def estimate_scene(views: list[dict], detections: dict, masks: dict, p: ScenePar
     if mv:
         scene["cube"] = fit_cube(hyps[mv["id"]].pts(), floor, p) | {"hypothesis": mv["id"]}
     if fx:
-        scene["shelf"] = fit_shelf(hyps[fx["id"]].pts(), shelf_model, p) | {"hypothesis": fx["id"]}
+        observer = np.mean([np.asarray(v["T"])[:3, 3] for v in views], axis=0)
+        scene["shelf"] = fit_shelf(hyps[fx["id"]].pts(), shelf_model, p, observer) | {"hypothesis": fx["id"]}
     return scene
 
 
@@ -378,7 +380,7 @@ def fit_cube(pts: np.ndarray, floor, p: SceneParams) -> dict:
             "n_top_points": int(len(top)), "method": "top-face min-area rect + floor-relative height"}
 
 
-def fit_shelf(pts: np.ndarray, model: ShelfModel, p: SceneParams) -> dict:
+def fit_shelf(pts: np.ndarray, model: ShelfModel, p: SceneParams, observer=None) -> dict:
     data = voxel_down(pts, p.icp_voxel_m)
     mpts = model.surface_points(p.icp_voxel_m)
     c = data.mean(0)
@@ -395,8 +397,18 @@ def fit_shelf(pts: np.ndarray, model: ShelfModel, p: SceneParams) -> dict:
             if best is None or res < best[2]:
                 best = (t, yaw, res, inl, k, off)
     t, yaw, res, inl, k, off = best
+    flipped = False
+    if p.shelf_front_rule and observer is not None:
+        # v1.1: the model is symmetric under yaw + pi, but the planner's skills treat the
+        # shelf-local -y side as the front. Choose the solution whose front faces the
+        # (mean) camera position of the scan -- the robot's own viewpoint, no privilege.
+        front = np.array([math.sin(yaw), -math.cos(yaw)])
+        if front @ (np.asarray(observer)[:2] - t[:2]) < 0:
+            yaw = (yaw + 2 * math.pi) % (2 * math.pi) - math.pi  # = yaw + pi (mod 2pi), wrapped to [-pi, pi)
+            flipped = True
     layers = [{"name": n, "center_z": float(t[2] + cc[2]), "top_z": float(t[2] + cc[2] + hh[2])}
               for n, cc, hh in model.boxes() if n.startswith("layer")]
     return {"pose": {"position": t.tolist(), "quat_xyzw": yaw_quat(yaw)}, "yaw": yaw, "icp_mean_residual_m": res,
             "icp_inlier_frac_1cm": inl, "layers": layers, "geometry_source": "a: known furniture model (config dims)",
+            "front_rule": bool(p.shelf_front_rule), "front_flipped": flipped,
             "n_points": int(len(pts)), "n_icp_points": int(len(data))}

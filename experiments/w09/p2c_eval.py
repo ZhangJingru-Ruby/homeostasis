@@ -59,6 +59,7 @@ def eval_unit(udir: Path, scene_name: str) -> dict:
         r |= {"shelf_pos_mm": float(np.linalg.norm(np.array(s["pose"]["position"]) - sb) * 1e3),
               "shelf_err_xyz_mm": ((np.array(s["pose"]["position"]) - sb) * 1e3).round(1).tolist(),
               "shelf_yaw_deg": math.degrees(ang_mod(s["yaw"] - syaw, math.pi)),
+              "shelf_yaw_mod2pi_deg": math.degrees(ang_mod(s["yaw"] - syaw, 2 * math.pi)),
               "layer1_top_mm": abs(s["layers"][1]["top_z"] - l1_top) * 1e3,
               "icp_residual_mm": s["icp_mean_residual_m"] * 1e3, "icp_inlier": s["icp_inlier_frac_1cm"]}
     # phantoms: surviving hypotheses matching neither GT object

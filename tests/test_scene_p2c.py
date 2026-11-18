@@ -124,3 +124,20 @@ def test_association_filter_and_goal_vote_synthetic():
     assert sorted(len(h["rejected"]) == 0 for h in books) == [False, True]
     kept = next(h for h in books if not h["rejected"])
     assert kept["n_views"] == 2 and sc["goal"]["bound"][0] == kept["id"]
+
+
+def test_shelf_front_rule_faces_observer():
+    """v1.1: among the two symmetric ICP solutions, the shelf-local -y (planner front) faces the observer."""
+    m = S.ShelfModel()
+    pts = m.surface_points(0.01)
+    t = np.array([2.0, 2.4, 0.02])
+    for true_yaw in (0.0, 0.4):
+        R = np.array([[math.cos(true_yaw), -math.sin(true_yaw), 0], [math.sin(true_yaw), math.cos(true_yaw), 0], [0, 0, 1]])
+        data = pts @ R.T + t
+        for rule in (True, False):
+            out = S.fit_shelf(data, m, S.SceneParams(shelf_front_rule=rule), observer=np.array([0.0, 0.0, 1.0]))
+            front = np.array([math.sin(out["yaw"]), -math.cos(out["yaw"])])
+            if rule:
+                assert front @ (np.zeros(2) - np.array(out["pose"]["position"][:2])) > 0
+                d = abs((out["yaw"] - true_yaw + math.pi) % (2 * math.pi) - math.pi)
+                assert d < math.radians(1)
