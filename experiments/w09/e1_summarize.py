@@ -10,12 +10,13 @@ Criteria:
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
-from e1_tolerance import GRIDS, LAT_MM, PARAMS, VERT_MM, cell_name, parse_cell, predicted_dz_mm
+from e1_tolerance import CUBE_MM, GRIDS, LAT_MM, PARAMS, VERT_MM, cell_name, parse_cell, predicted_dz_mm
 
 SEEDS = (0, 1, 2)
 BOARD_HALF_MM = (601.98 / 2, 254.0 / 2)  # true default shelf: w/2, d/2
@@ -23,9 +24,14 @@ CRITERIA = ("official", "clean", "supported")
 COLS_MM = (-50, -20, -10, -5, -3, -2, -1, 0, 1, 2, 3, 5, 10, 20, 50)
 SEQ = {0: "#86b6ef", 1: "#5598e7", 2: "#2a78d6", 3: "#184f95"}  # sequential blue 250/350/450/600 (dataviz ref)
 INK, INK2, MUTED, GRID, SURF = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#fcfcfb"
-CAT = {"z": ("#2a78d6", "o"), "s": ("#eb6834", "s"), "h": ("#1baf7a", "^"), "A2": ("#eda100", "D")}
+CAT = {"z": ("#2a78d6", "o"), "s": ("#eb6834", "s"), "h": ("#1baf7a", "^"), "A2": ("#eda100", "D"),
+       "hx": ("#e87ba4", "P")}  # validated (dataviz validate_palette.js, light): all checks pass, contrast WARN -> markers + table
 YLO = -10.0  # V6c right panel floor (mm)
 LETTER = {"exec_release_refused": "R", "planning": "P", "exec_collision": "C", "exec_other": "O", "env_error": "E"}
+
+
+def grid_for(p: str):
+    return VERT_MM if p in ("z", "s", "h") else CUBE_MM if p in ("hx", "hy", "hz") else (5,) if p == "support" else LAT_MM
 
 
 def criteria(r: dict) -> dict:
@@ -64,7 +70,7 @@ def h1_verdict(cells: dict, runs: dict) -> list[dict]:
     z_mm = sorted([0] + [sg * m for m in VERT_MM for sg in (-1, 1)])
     zk = {m: cells[cell_name({"z": m} if m else {})]["official"] for m in z_mm}
     rows = []
-    for c in [c for c in GRIDS["A1"] if set(c) & {"s", "h"}] + GRIDS["A2"]:
+    for c in [c for c in GRIDS["A1"] + GRIDS["E1b"] if set(c) & {"s", "h", "hx"}] + GRIDS["A2"]:
         dz = predicted_dz_mm(c)
         if dz in zk:
             pred = zk[dz]
@@ -106,14 +112,13 @@ def summarize(out: Path) -> dict:
                        "release_gap_mm": [r["_gap"] for r in rs],
                        "final_xy_mm": [((r.get("events") or {}).get("final") or {}).get("center_minus_shelf_xy_mm") for r in rs]}
     g0 = {s: runs[("ctrl", s)]["_gap"] for s in SEEDS}
-    tol = {p: {c: tolerance(cells, p, VERT_MM if p in ("z", "s", "h") else (5,) if p == "support" else LAT_MM, c)
-               for c in CRITERIA} for p in PARAMS}
+    tol = {p: {c: tolerance(cells, p, grid_for(p), c) for c in CRITERIA} for p in PARAMS}
     resid = [round(r["_gap"] - (g0[s] + predicted_dz_mm(parse_cell(c))), 3)
              for (c, s), r in runs.items() if r["_gap"] is not None and predicted_dz_mm(parse_cell(c)) is not None
              and predicted_dz_mm(parse_cell(c)) >= 0 and not r["reverts"]["plan_exec"]]
     ctrl_ref = {0: "8fe33a4f9547", 1: "7e168c7f18cb", 2: "05fa1589dbea"}
     res = {
-        "code_sha": (out / "CODE_SHA").read_text().strip(), "n_runs": len(runs), "missing_runs": missing,
+        "code_sha": " / ".join(re.findall(r"[0-9a-f]{40}|[0-9a-f]{7}(?![0-9a-f])", (out / "CODE_SHA").read_text())), "n_runs": len(runs), "missing_runs": missing,
         "acceptance": {"ctrl_matches_P3_dev_R1": {s: runs[("ctrl", s)]["plan_actions_sha256"].startswith(ctrl_ref[s])
                                                     and runs[("ctrl", s)]["steps"] == (208, 210, 185)[s] for s in SEEDS},
                        "real_env_default_all": all(r.get("real_env_config_is_default") for r in runs.values()),
@@ -131,6 +136,10 @@ def summarize(out: Path) -> dict:
     return res
 
 
+def _short(sha: str) -> str:
+    return " / ".join(x[:7] for x in sha.split(" / "))
+
+
 def _style(ax):
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
@@ -146,8 +155,9 @@ def plot_heatmap(out: Path, cells: dict, tol: dict, sha: str) -> None:
     from matplotlib.patches import Patch, Rectangle
 
     labels = {"z": "shelf z", "s": "spacing s", "h": "thickness h", "x": "shelf x", "y": "shelf y",
-              "w": "width w", "d": "depth d", "support": "support width"}
-    fig, ax = plt.subplots(figsize=(13, 5.4), facecolor=SURF)
+              "w": "width w", "d": "depth d", "support": "support width",
+              "hx": "cube half-x (vertical)", "hy": "cube half-y", "hz": "cube half-z"}
+    fig, ax = plt.subplots(figsize=(13, 6.9), facecolor=SURF)
     ax.set_facecolor(SURF)
     gap = 0.04  # 2px-like surface gap between cells
     for i, p in enumerate(PARAMS):
@@ -169,7 +179,7 @@ def plot_heatmap(out: Path, cells: dict, tol: dict, sha: str) -> None:
                     bbox={"facecolor": SEQ[k], "edgecolor": "none", "pad": 1.5} if dirty else None)
         t = tol[p]
         bound = lambda v, g: f"≥{v}" if v == max(g) else f"{v}"  # noqa: E731
-        g = VERT_MM if p in ("z", "s", "h") else (5,) if p == "support" else LAT_MM
+        g = grid_for(p)
         ax.text(len(COLS_MM) + 0.25, i + 0.5,
                 f"T = {bound(t['official']['T'], g)} mm   (−{bound(t['official']['minus'], g)} / +{bound(t['official']['plus'], g)})"
                 f"   clean T = {bound(t['clean']['T'], g)}", va="center", fontsize=9, color=INK)
@@ -177,20 +187,20 @@ def plot_heatmap(out: Path, cells: dict, tol: dict, sha: str) -> None:
     ax.set_ylim(len(PARAMS), 0)
     ax.set_xticks(np.arange(len(COLS_MM)) + 0.5, [f"{m:+d}" if m else "0" for m in COLS_MM])
     ax.set_yticks(np.arange(len(PARAMS)) + 0.5, [labels[p] for p in PARAMS])
-    ax.set_xlabel("planner belief error δ (mm); the real env keeps the true shelf", color=INK2, fontsize=10)
+    ax.set_xlabel("planner belief error δ (mm); the real env keeps the true shelf and cube", color=INK2, fontsize=10)
     for s in ax.spines.values():
         s.set_visible(False)
     ax.tick_params(length=0, colors=INK2, labelsize=9)
-    ax.set_title("V6b · KinDER planner tolerance to shelf-belief error (privileged R1 + D1, dev seeds 0–2)",
+    ax.set_title("V6b · KinDER planner tolerance to shelf / cube belief error (privileged R1 + D1, dev seeds 0–2)",
                  loc="left", color=INK, fontsize=12)
     handles = [Patch(facecolor=SEQ[k], label=f"{k}/3 seeds succeed") for k in (3, 2, 1, 0)]
     handles.append(Patch(facecolor=SEQ[3], edgecolor="#ffffff", hatch="////", label="success only via collision revert (not clean)"))
-    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.13), ncol=5, frameon=False, fontsize=9,
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(0, -0.1), ncol=5, frameon=False, fontsize=9,
               labelcolor=INK2)
     fig.text(0.01, 0.01, f"R = release refused (cube > 5 mm from any surface), P = no plan.  † post-hoc: in ≥ 1 seed the released cube's center "
              f"is off the board's front edge (would tip).  T = largest |δ| with 3/3 on both signs.  "
-             f"homeostasis {sha[:7]}", fontsize=8, color=MUTED)
-    fig.subplots_adjust(left=0.09, right=0.74, top=0.9, bottom=0.2)
+             f"homeostasis {_short(sha)}", fontsize=8, color=MUTED)
+    fig.subplots_adjust(left=0.11, right=0.74, top=0.92, bottom=0.16)
     (out / "viz").mkdir(exist_ok=True)
     fig.savefig(out / "viz" / "V6b_tolerance_heatmap.png", dpi=170, facecolor=SURF)
     plt.close(fig)
@@ -202,7 +212,7 @@ def plot_collapse(out: Path, runs: dict, g0: dict, sha: str) -> None:
     import matplotlib.pyplot as plt
 
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.6), facecolor=SURF, sharex=True)
-    jit = {"z": -0.3, "s": -0.1, "h": 0.1, "A2": 0.3}
+    jit = {"z": -0.3, "s": -0.1, "h": 0.1, "A2": 0.3, "hx": 0.5}
     by_cell = defaultdict(list)
     for (c, s), r in runs.items():
         dz = predicted_dz_mm(parse_cell(c))
@@ -221,12 +231,14 @@ def plot_collapse(out: Path, runs: dict, g0: dict, sha: str) -> None:
         if not pts:
             continue
         xs = np.array([p[0] for p in pts]) + jit[fam]
-        a1.scatter(xs, [p[1] for p in pts], s=64, marker=mk, color=col, edgecolor=SURF, linewidth=2, zorder=3,
+        a1.scatter(xs, [p[1] for p in pts], s=90 if mk == "P" else 64, marker=mk, color=col, edgecolor=SURF,
+                   linewidth=0.8 if mk == "P" else 2, zorder=3,
                    label={"z": "shelf z (gain 1)", "s": "spacing s (gain 2)", "h": "thickness h (gain 2.5)",
-                          "A2": "A2 compensating pairs"}[fam])
+                          "A2": "compensating pairs (A2, E1b)", "hx": "cube half-x (gain 1, E1b)"}[fam])
         g = [(dz + jit[fam], r["_gap"]) for (f, c, dz), rs in by_cell.items() if f == fam for r in rs if r["_gap"] is not None]
         on = [p for p in g if p[1] >= YLO]
-        a2.scatter([p[0] for p in on], [p[1] for p in on], s=40, marker=mk, color=col, edgecolor=SURF, linewidth=1.5, zorder=3)
+        a2.scatter([p[0] for p in on], [p[1] for p in on], s=60 if mk == "P" else 40, marker=mk, color=col, edgecolor=SURF,
+                   linewidth=0.6 if mk == "P" else 1.5, zorder=3)
         for x, y in (p for p in g if p[1] < YLO):  # off-scale: clamp to the floor and label the true value
             a2.scatter([x], [YLO + 0.4], s=40, marker="v", color=col, edgecolor=SURF, linewidth=1.5, zorder=3)
             a2.annotate(f"{y:.0f} mm (off-scale)", (x, YLO + 0.4), xytext=(6, 2), textcoords="offset points",
@@ -245,7 +257,7 @@ def plot_collapse(out: Path, runs: dict, g0: dict, sha: str) -> None:
     a2.set_ylabel("cube bottom − true layer-2 top at release (mm)", color=INK2, fontsize=10)
     a2.set_ylim(YLO, 7)
     for ax in (a1, a2):
-        ax.set_xlabel("predicted place-height error Δz = δz + 2δs + 2.5δh (mm)", color=INK2, fontsize=10)
+        ax.set_xlabel("predicted place-height error Δz = δz + 2δs + 2.5δh + δhx (mm)", color=INK2, fontsize=10)
         ax.grid(axis="y", color=GRID, lw=0.6)
         ax.text(-25, ax.get_ylim()[1] - 0.05 * np.ptp(ax.get_ylim()) if ax is a1 else -1.2, "too low: path hits the board,\nstep reverted",
                 color=INK2, fontsize=8.5, va="top")
@@ -253,7 +265,7 @@ def plot_collapse(out: Path, runs: dict, g0: dict, sha: str) -> None:
     fig.suptitle("V6c · Vertical errors collapse onto one place-height error Δz (dev seeds 0–2, privileged R1 + D1)",
                  x=0.01, ha="left", color=INK, fontsize=12)
     fig.text(0.01, 0.01, f"Right: released runs only (release-refused runs are not shown). Small x-jitter per family. "
-             f"homeostasis {sha[:7]}.", fontsize=8, color=MUTED)
+             f"homeostasis {_short(sha)}.", fontsize=8, color=MUTED)
     fig.subplots_adjust(left=0.06, right=0.99, top=0.88, bottom=0.16, wspace=0.18)
     (out / "viz").mkdir(exist_ok=True)
     fig.savefig(out / "viz" / "V6c_dz_collapse.png", dpi=170, facecolor=SURF)
