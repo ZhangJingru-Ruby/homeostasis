@@ -26,16 +26,18 @@ def main() -> None:
     ap.add_argument("--frame", default="S")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--bottom-comp-mm", type=float, default=0.0)
+    ap.add_argument("--comp-mode", choices=["sym", "bottom"], default="sym")
     a = ap.parse_args()
     ks.register()
     ref = json.loads((a.ref / "ref.json").read_text())
     b = json.loads(a.bstate.read_text())
     arm_from_ee, tool_from_ee = cs.fk_arm_from_ee(b["q"])
     g = b["grasp_tf_robot_field"]
-    ee_from_obj = cs.T(cs.quat_xyzw_to_R(g[3:]), g[:3]) @ (cs.K_FROM_S if a.frame == "S" else np.eye(4))
+    ee_from_obj = cs.T(cs.quat_xyzw_to_R(g[3:]), g[:3]) @ (cs.K_FROM_S if a.frame == "S" else np.eye(4)) \
+        @ cs.model_offset(a.bottom_comp_mm / 1000, a.comp_mode)
     W = cs.world_from_arm(b["base"])
     env, _, half = cs.build_env(ref, b["base"], "board2", cube_world=W @ arm_from_ee @ ee_from_obj, frame=a.frame,
-                               bottom_comp=a.bottom_comp_mm / 1000)
+                               bottom_comp=a.bottom_comp_mm / 1000, comp_mode=a.comp_mode)
     from cutamp.robots import load_robot_container
     from cutamp.tamp_world import TAMPWorld
     from cutamp.utils.common import get_world_cfg
