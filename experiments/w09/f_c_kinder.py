@@ -275,7 +275,8 @@ def cmd_exec(a) -> None:
                         g = GDRParams.from_dict({"step_mm": 4.0, "max_descent_mm": 40.0})
                         st["n"], st["obs"], st["term"], st["trunc"], res["gdr"] = E.guarded_descent_release(
                             env, st["obs"], st["n"], probe, g,
-                            (lambda: (writer.append_data(camera_strip(env)), cw.append_data(viz_frame(env)))) if writer else None)
+                            (lambda: (writer.append_data(camera_strip(env)), cw.append_data(viz_frame(env)))) if writer else None,
+                            max_steps=STEP_BUDGET)
                     return f"{tag}: release refused" + (f" (gdr {res['gdr']['end']})" if a.gdr else "")
                 if st["term"]:
                     return None

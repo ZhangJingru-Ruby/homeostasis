@@ -264,7 +264,7 @@ def _grasping(obs, env) -> bool:
     return bool(obs[field_index(env.observation_space)[("robot", "grasp_active")]] > 0.5)
 
 
-def guarded_descent_release(env, obs, n: int, probe, gdr, frame=None):
+def guarded_descent_release(env, obs, n: int, probe, gdr, frame=None, max_steps: int = MAX_EVAL_STEPS):
     """After a refused planned release: {descend step_mm, open} until released or max_descent_mm.
 
     Reads only the robot's own fields (base pose, joints, grasp_active). A descent step whose achieved joints differ
@@ -278,7 +278,7 @@ def guarded_descent_release(env, obs, n: int, probe, gdr, frame=None):
     info = {"params": dataclasses.asdict(gdr), "triggered": True, "trigger_step": n, "steps": [], "released": False}
     total, term, trunc = 0.0, False, False
     try:
-        while total + gdr.step_mm <= gdr.max_descent_mm + 1e-9 and n + 2 <= MAX_EVAL_STEPS:
+        while total + gdr.step_mm <= gdr.max_descent_mm + 1e-9 and n + 2 <= max_steps:
             base, q, _ = robot_fields(obs, idx)
             qt, ik_err = ik.descend(base, q, gdr.step_mm / 1000.0)
             act = np.zeros(env.action_space.shape, dtype=np.float32)
@@ -314,7 +314,7 @@ def guarded_descent_release(env, obs, n: int, probe, gdr, frame=None):
                 info["end"] = "released" if row["released"] else "terminated"
                 break
         else:
-            info["end"] = "max_descent"
+            info["end"] = "max_descent" if total + gdr.step_mm > gdr.max_descent_mm + 1e-9 else "step_budget"
     finally:
         ik.close()
     info["total_descent_mm"] = total
