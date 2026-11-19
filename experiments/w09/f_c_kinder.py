@@ -37,6 +37,23 @@ TRACK_TOL = 1e-5
 STEP_BUDGET = 1000  # same budget applied to both planners in Phase D
 
 
+def viz_frame(env, w: int = 480, h: int = 360) -> np.ndarray:
+    """VISUALIZATION ONLY (read-only render): [robot-tracking view | fixed close-up of shelf board 2]."""
+    import pybullet as p
+    inner = env.unwrapped._object_centric_env
+    cid = inner.physics_client_id
+    b = inner.robot.get_base()
+    sp = inner.config.shelf_pose.position
+    proj = p.computeProjectionMatrixFOV(55, w / h, 0.05, 20)
+    out = []
+    for tgt, dist, yaw, pitch in (((b.x, b.y, 0.35), 2.2, -60, -30),
+                                  ((sp[0], sp[1] - 0.05, sp[2] + 2 * 0.2667 + 0.06), 0.85, -35, -18)):
+        view = p.computeViewMatrixFromYawPitchRoll(tgt, dist, yaw, pitch, 0, 2)
+        img = p.getCameraImage(w, h, view, proj, renderer=p.ER_TINY_RENDERER, physicsClientId=cid)[2]
+        out.append(np.asarray(img, dtype=np.uint8).reshape(h, w, 4)[:, :, :3])
+    return np.concatenate(out, axis=1)
+
+
 def _fields(obs, idx) -> dict:
     return {f"{o}.{k}": float(obs[i]) for (o, k), i in idx.items()}
 
@@ -99,11 +116,19 @@ def cmd_ref(a) -> None:
         probe.start_plan_exec(env.observation_space)
         term = trunc = False
         n = 0
+        vw = None
+        if a.video:
+            import imageio.v2 as imageio
+            vw = imageio.get_writer(a.out / "closeup.mp4", fps=E.VIDEO_FPS, codec="libx264", quality=7,
+                                    macro_block_size=8)
+            vw.append_data(viz_frame(env))
         for n, x in enumerate(acts, 1):
             probe.set_step(n)
             before = obs
             obs, _, term, trunc, _ = env.step(x)
             probe.after_step(n, x, before, obs)
+            if vw is not None:
+                vw.append_data(viz_frame(env))
             if n == len(nav1):
                 res["A"] = [float(obs[idx[("robot", k)]]) for k in ("pos_base_x", "pos_base_y", "pos_base_rot")]
             if before[idx[("robot", "grasp_active")]] > 0.5 and x[10] > 0.5 and "B" not in res:
@@ -112,6 +137,8 @@ def cmd_ref(a) -> None:
                 break
         if len(nav1) == 0:  # already at the pick base pose after the scan
             res["A"] = [res["post_scan_obs_robot"][f"robot.{k}"] for k in ("pos_base_x", "pos_base_y", "pos_base_rot")]
+        if vw is not None:
+            vw.close()
         res.update(K_steps=n, K_success=bool(term))
         res["K_probe"] = probe.finalize(bool(term))
     env.close()
@@ -174,6 +201,9 @@ def cmd_exec(a) -> None:
         writer = imageio.get_writer(a.out / "overview_base_wrist.mp4", fps=E.VIDEO_FPS, codec="libx264", quality=7,
                                     macro_block_size=8)
         writer.append_data(camera_strip(env))
+        cw = imageio.get_writer(a.out / "closeup.mp4", fps=E.VIDEO_FPS, codec="libx264", quality=7,
+                                macro_block_size=8)
+        cw.append_data(viz_frame(env))
     res = {"seed": ref["seed"], "arm": ref["arm"], "label": "HYBRID cuTAMP-Kinova + shared KinDER navigation",
            "state_source": src, "segments": [], "stop": None}
     st = {"n": 0, "obs": obs, "term": False, "trunc": False}
@@ -193,6 +223,7 @@ def cmd_exec(a) -> None:
         probe.after_step(st["n"], act, before, st["obs"])
         if writer is not None:
             writer.append_data(camera_strip(env))
+            cw.append_data(viz_frame(env))
         row = {"n": st["n"], "phase": phase, "grasp": grasping(),
                "cube": [round(float(v), 5) for v in get_pose(cube_id, cid).position],
                "base": [float(st["obs"][idx[("robot", k)]]) for k in ("pos_base_x", "pos_base_y", "pos_base_rot")]}
@@ -244,7 +275,7 @@ def cmd_exec(a) -> None:
                         g = GDRParams.from_dict({"step_mm": 4.0, "max_descent_mm": 40.0})
                         st["n"], st["obs"], st["term"], st["trunc"], res["gdr"] = E.guarded_descent_release(
                             env, st["obs"], st["n"], probe, g,
-                            (lambda: writer.append_data(camera_strip(env))) if writer else None)
+                            (lambda: (writer.append_data(camera_strip(env)), cw.append_data(viz_frame(env)))) if writer else None)
                     return f"{tag}: release refused" + (f" (gdr {res['gdr']['end']})" if a.gdr else "")
                 if st["term"]:
                     return None
@@ -307,6 +338,7 @@ def cmd_exec(a) -> None:
     log.close()
     if writer is not None:
         writer.close()
+        cw.close()
     env.close()
     (a.out / "result.json").write_text(json.dumps(res, indent=1, default=float))
     c = res.get("contract", {})
@@ -323,6 +355,7 @@ def main() -> None:
     r.add_argument("--arm", default="R1", choices=["R1", "R2"])
     r.add_argument("--cache-root", type=Path, required=True)
     r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--video", action="store_true", help="read-only close-up render of the K execution")
     x = sub.add_parser("exec")
     x.add_argument("--ref", type=Path, required=True)
     x.add_argument("--cache-root", type=Path, required=True)
