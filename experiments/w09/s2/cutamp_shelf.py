@@ -5,6 +5,10 @@ P1  pick at KinDER base A: goal {Holding(cube0)}. Planner world floor lowered by
     checks the consequence in execution.
 P2  place at KinDER base B from a HELD start: goal {On(cube0, shelf_board_2), HandEmpty}. Surfaces = {board 2} only
     (the open top board is never a goal surface). Held start = runtime shim (3 patches, below).
+Object frame (--frame): "K" = KinDER's cube frame (x = long axis; the book lies flat and cuTAMP's 4-DoF place keeps
+    it flat). "S" = the same cuboid re-parameterised standing (S z = K x, K_from_S = Ry(+90 deg)), so cuTAMP's upright
+    4-DoF placement stands the book on its end on board 2, as KinDER's own place skill does; a world-top-down pick of
+    the lying book is then a horizontal front insertion at place. Geometry is identical; only the resting frame differs.
 Grasps: passed through cuTAMP's official provided-grasp (M2T2) interface (config.m2t2_grasps=True): parallel-jaw
     grasps with the pads on the cube's +-y faces, approach pitched by theta in the object x-z plane, tool origin
     GRASP_DEPTH inside the surface along the approach axis (theta = 0 equals cuTAMP's own 4-DoF top grasp).
@@ -45,6 +49,7 @@ FLOOR_DROP_P1 = 0.008
 GRASP_DEPTH = 0.02
 HELD_GRASP = "grasp_held"
 TARGET = "shelf_board_2"
+K_FROM_S = np.array([[0.0, 0, 1, 0], [0, 1, 0, 0], [-1, 0, 0, 0], [0, 0, 0, 1]])  # Ry(+90 deg): S z -> K x
 
 
 # ---------------------------------------------------------------- geometry helpers
@@ -90,8 +95,24 @@ def pitched_grasps(half, thetas_deg) -> np.ndarray:
     return np.stack(out)
 
 
+def standing_grasps(half_K, offsets=(-0.015, 0.0, 0.015)) -> np.ndarray:
+    """obj_from_grasp in the S frame: world-top-down on the LYING book (tool z = -S x = K z), pads on the +-y faces,
+    tool origin GRASP_DEPTH inside the K-top face, shifted along the book length (S z) by `offsets`."""
+    Ry_m90 = np.array([[0.0, 0, -1], [0, 1, 0], [1, 0, 0]])  # tool z -> -S x
+    Rz_pi = np.diag([-1.0, -1.0, 1.0])                        # same approach, fingers swapped (tool y -> -y)
+    out = []
+    for R in (Ry_m90, Ry_m90 @ Rz_pi):
+        for dz in offsets:
+            G = np.eye(4)
+            G[:3, :3] = R
+            G[:3, 3] = (-(half_K[2] - GRASP_DEPTH), 0.0, dz)
+            out.append(G)
+    return np.stack(out)
+
+
 # ---------------------------------------------------------------- world
-def build_env(ref: dict, base, goal: str, floor_drop: float = 0.0, cube_world=None):
+def build_env(ref: dict, base, goal: str, floor_drop: float = 0.0, cube_world=None, frame: str = "K",
+              bottom_comp: float = 0.0):
     """TAMPEnvironment in the arm base_link frame at `base`; cube at its belief pose (P1) or `cube_world` (P2)."""
     from cutamp.envs import TAMPEnvironment
     from cutamp.tamp_domain import HandEmpty, Holding, On
@@ -121,7 +142,14 @@ def build_env(ref: dict, base, goal: str, floor_drop: float = 0.0, cube_world=No
     if cube_world is None:
         cube_world = T(quat_xyzw_to_R([f[f"cube0.pose_q{k}"] for k in "xyzw"]),
                        (f["cube0.pose_x"], f["cube0.pose_y"], f["cube0.pose_z"]))
-    cube = box("cube0", [2 * v for v in half], cube_world)
+        if frame == "S":
+            cube_world = cube_world @ K_FROM_S
+    dims = [2 * v for v in half] if frame == "K" else [2 * half[2], 2 * half[1], 2 * half[0]]
+    # C1 sphere-padding compensation: cuTAMP's cube spheres protrude bottom_comp below the box (measured 5.0 mm,
+    # diag_place_gap.py), so its sphere-contact sits bottom_comp above true contact. Shrink the planner model's
+    # vertical (object z) extent by 2*bottom_comp (centre unchanged) so the sphere bottom == the true box bottom.
+    dims[2] -= 2 * bottom_comp
+    cube = box("cube0", dims, cube_world)
     if goal == "holding":
         surfaces, gs = [floor], frozenset({Holding.ground("cube0")})
         statics += list(boards.values()) + sups
@@ -303,6 +331,8 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, nargs="+", default=[0])
     ap.add_argument("--support-tol", type=float, default=0.003)
     ap.add_argument("--max-loop", type=float, default=30.0)
+    ap.add_argument("--frame", choices=["K", "S"], default="K")
+    ap.add_argument("--bottom-comp-mm", type=float, default=0.0)
     a = ap.parse_args()
     setup_logging()
     ks.register()
@@ -311,13 +341,15 @@ def main() -> None:
     rows = []
     if a.cmd == "p1":
         half = [ref["plan_obs_fields"][f"cube0.half_extent_{k}"] for k in "xyz"]
-        grasps = pitched_grasps(half, a.thetas)
+        grasps = pitched_grasps(half, a.thetas) if a.frame == "K" else standing_grasps(half)
         for s in a.seeds:
-            env, W, _ = build_env(ref, ref["A"], "holding", floor_drop=FLOOR_DROP_P1)
+            env, W, _ = build_env(ref, ref["A"], "holding", floor_drop=FLOOR_DROP_P1, frame=a.frame,
+                                  bottom_comp=a.bottom_comp_mm / 1000)
             o = a.out / f"seed{s}"
             o.mkdir(parents=True, exist_ok=True)
             r = solve(env, ref["q_init"], o, s, grasps, a.support_tol, a.max_loop)
-            r.update(thetas=a.thetas, floor_drop=FLOOR_DROP_P1, base=ref["A"], q_init=ref["q_init"])
+            r.update(frame=a.frame, thetas=a.thetas if a.frame == "K" else None, n_grasps=len(grasps),
+                     floor_drop=FLOOR_DROP_P1, base=ref["A"], q_init=ref["q_init"])
             rows.append(r)
     else:
         install_held_start()
@@ -327,16 +359,22 @@ def main() -> None:
             base, q = b["base"], b["q"]
             arm_from_ee, tool_from_ee = fk_arm_from_ee(q)
             g = b["grasp_tf_robot_field"]  # robot's own grasp transform: ee_from_obj (KinDER EE == cuRobo ee_link, G1)
-            ee_from_obj = T(quat_xyzw_to_R(g[3:]), g[:3])
+            ee_from_obj = T(quat_xyzw_to_R(g[3:]), g[:3])  # KinDER cube frame K
+            if a.frame == "S":
+                ee_from_obj = ee_from_obj @ K_FROM_S
             cases = [("held", ee_from_obj)]
         else:
             base, q = ref["B"], ref["q_init"]
             arm_from_ee, tool_from_ee = fk_arm_from_ee(q)
             half = [ref["plan_obs_fields"][f"cube0.half_extent_{k}"] for k in "xyz"]
             cases = []
-            for th in a.thetas:
-                G = pitched_grasps(half, [th])[0]
-                cases.append((f"theta{int(th)}", np.linalg.inv(G @ tool_from_ee)))
+            if a.frame == "K":
+                for th in a.thetas:
+                    G = pitched_grasps(half, [th])[0]
+                    cases.append((f"theta{int(th)}", np.linalg.inv(G @ tool_from_ee)))
+            else:
+                for i, G in enumerate(standing_grasps(half)):
+                    cases.append((f"standing{i}", np.linalg.inv(G @ tool_from_ee)))
         for name, ee_from_obj in cases:
             obj_from_grasp = np.linalg.inv(ee_from_obj) @ np.linalg.inv(tool_from_ee)
             W = world_from_arm(base)
@@ -344,7 +382,8 @@ def main() -> None:
             _HELD.clear()
             _HELD.update(obj="cube0", grasp=torch.tensor(obj_from_grasp, dtype=torch.float32))
             for s in a.seeds:
-                env, _, _ = build_env(ref, base, "board2", cube_world=cube_world)
+                env, _, _ = build_env(ref, base, "board2", cube_world=cube_world, frame=a.frame,
+                                      bottom_comp=a.bottom_comp_mm / 1000)
                 o = a.out / name / f"seed{s}"
                 o.mkdir(parents=True, exist_ok=True)
                 r = solve(env, q, o, s, None, a.support_tol, a.max_loop)
