@@ -258,6 +258,69 @@ def belief_vs_truth(plan_obs, obs, space, planner_config, real_config) -> dict:
     return {"config": cfg_diff, "obs": obs_diff}
 
 
+# ------------------------------------------------------------------ Phase B: guarded-descent release
+def _grasping(obs, env) -> bool:
+    from homeostasis.perception.perceived_state import field_index
+    return bool(obs[field_index(env.observation_space)[("robot", "grasp_active")]] > 0.5)
+
+
+def guarded_descent_release(env, obs, n: int, probe, gdr, frame=None):
+    """After a refused planned release: {descend step_mm, open} until released or max_descent_mm.
+
+    Reads only the robot's own fields (base pose, joints, grasp_active). A descent step whose achieved joints differ
+    from the commanded ones (KinDER reverted it: contact without release) ends GDR without pushing further.
+    Returns (n, obs, terminated, truncated, info).
+    """
+    from homeostasis.perception.perceived_state import field_index
+    from homeostasis.planning.place_refinement import DescentIK, robot_fields
+    idx = field_index(env.observation_space)
+    ik = DescentIK()
+    info = {"params": dataclasses.asdict(gdr), "triggered": True, "trigger_step": n, "steps": [], "released": False}
+    total, term, trunc = 0.0, False, False
+    try:
+        while total + gdr.step_mm <= gdr.max_descent_mm + 1e-9 and n + 2 <= MAX_EVAL_STEPS:
+            base, q, _ = robot_fields(obs, idx)
+            qt, ik_err = ik.descend(base, q, gdr.step_mm / 1000.0)
+            act = np.zeros(env.action_space.shape, dtype=np.float32)
+            act[3:10] = qt - q
+            n += 1
+            probe.set_step(n)
+            before = obs
+            obs, _, term, trunc, _ = env.step(act)
+            probe.after_step(n, act, before, obs)
+            if frame:
+                frame()
+            _, qa, _ = robot_fields(obs, idx)
+            blocked = bool(np.max(np.abs(qa - qt)) > 1e-5)
+            total += gdr.step_mm
+            row = {"n": n, "descent_mm": total, "ik_err_mm": round(ik_err * 1000, 4), "blocked": blocked}
+            if blocked or term or trunc:
+                info["steps"].append(row)
+                info["end"] = "descent_blocked" if blocked else "terminated_during_descent"
+                break
+            act = np.zeros(env.action_space.shape, dtype=np.float32)
+            act[-1] = 1.0
+            n += 1
+            probe.set_step(n)
+            before = obs
+            obs, _, term, trunc, _ = env.step(act)
+            probe.after_step(n, act, before, obs)
+            if frame:
+                frame()
+            row["released"] = not _grasping(obs, env)
+            info["steps"].append(row)
+            if row["released"] or term or trunc:
+                info["released"] = row["released"]
+                info["end"] = "released" if row["released"] else "terminated"
+                break
+        else:
+            info["end"] = "max_descent"
+    finally:
+        ik.close()
+    info["total_descent_mm"] = total
+    return n, obs, term, trunc, info
+
+
 # ------------------------------------------------------------------ episode
 def run_episode(cfg: EpisodeConfig, out_dir: Path, frame_fn=None, allow_paid: bool = False) -> dict:
     """One episode in THIS process. Unpatched arms refuse to run in a process where D1 is already applied."""
@@ -268,8 +331,15 @@ def run_episode(cfg: EpisodeConfig, out_dir: Path, frame_fn=None, allow_paid: bo
     out_dir.mkdir(parents=True, exist_ok=True)
     res = {"seed": cfg.seed, "arm": cfg.arm, "config": cfg.to_dict(), "config_hash": cfg.config_hash(),
            "agent": {**AGENT_KWARGS, "seed": cfg.seed}}
+    gdr = None
+    if cfg.place_refinement is not None:
+        from homeostasis.planning.place_refinement import GDRParams, apply_raise
+        gdr = GDRParams.from_dict(cfg.place_refinement)
+        if gdr.raise_mm and not cfg.planner_patch:
+            raise ValueError("place raise requires the D1-patched planner")
+        res["gdr"] = {"params": dataclasses.asdict(gdr), "triggered": False}
     if cfg.planner_patch:
-        res["planner_patch"] = apply()
+        res["planner_patch"] = apply_raise(gdr.raise_mm) if (gdr is not None and gdr.raise_mm) else apply()
     elif is_applied():
         raise RuntimeError("unpatched arm requested in a process that already applied D1; use one episode per process")
     res["patched"] = bool(cfg.planner_patch)
@@ -341,6 +411,11 @@ def run_episode(cfg: EpisodeConfig, out_dir: Path, frame_fn=None, allow_paid: bo
                 writer.append_data(frame_fn(env))
             if terminated or truncated:
                 reason = "terminated" if terminated else "truncated"
+                break
+            if gdr is not None and action[-1] > 0.5 and _grasping(before, env) and _grasping(obs, env):
+                n, obs, terminated, truncated, res["gdr"] = guarded_descent_release(
+                    env, obs, n, probe, gdr, (lambda: writer.append_data(frame_fn(env))) if writer else None)
+                reason = f"gdr_{res['gdr']['end']}"
                 break
         res["plan_actions_sha256"] = hashlib.sha256(np.stack(agent._planned_actions).tobytes()).hexdigest() \
             if agent._planned_actions else None

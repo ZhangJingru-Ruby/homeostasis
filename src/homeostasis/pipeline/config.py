@@ -9,6 +9,8 @@ Experiment hooks (all default to "off", which is byte-identical to P3):
   env_overrides            E2: Shelf3DEnvConfig fields of the REAL env (shelf_pose as {"position", "quat_xyzw"})
   planner_dims             "true" (real env dims) | "default" (D3a prior); None = arm default
   depth_noise              E3: noise on the depth images used by scene estimation (perceived arms only)
+  place_refinement         W09 final Phase B: guarded-descent release {step_mm, max_descent_mm, raise_mm}; None = off
+                           (off is excluded from config_hash, so pre-existing hashes are unchanged)
 """
 
 from __future__ import annotations
@@ -52,6 +54,7 @@ class EpisodeConfig:
     planner_dims: str | None = None
     depth_noise: DepthNoise | None = None
     cache_root: str | None = None      # directory with data/seed<N>/ (cached scan + detections)
+    place_refinement: dict | None = None  # Phase B GDR; None = off (BASE)
     video: bool = False
 
     def __post_init__(self) -> None:
@@ -68,6 +71,9 @@ class EpisodeConfig:
         bad = set(self.env_overrides) - set(ENV_OVERRIDE_FIELDS)
         if bad:
             raise ValueError(f"env_overrides fields not allowed: {sorted(bad)}")
+        if self.place_refinement is not None:
+            from homeostasis.planning.place_refinement import GDRParams
+            GDRParams.from_dict(self.place_refinement)  # validates keys and step size
 
     def resolved(self) -> "EpisodeConfig":
         """Fill arm defaults; the resolved config is what gets hashed and logged."""
@@ -94,4 +100,6 @@ class EpisodeConfig:
         d = self.resolved().to_dict()
         d.pop("cache_root")
         d.pop("video")
+        if d.get("place_refinement") is None:
+            d.pop("place_refinement")
         return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()
