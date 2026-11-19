@@ -37,7 +37,7 @@ def style(ax):
 def fig_a(rep: dict, out: Path, suffix: str) -> None:
     t = rep["table"]
     modes = [m for m in MODES if any(k.endswith("|" + m) for k in t)]
-    fig, axes = plt.subplots(len(modes), 1, figsize=(13, 4.3 * len(modes)), facecolor=SURF, squeeze=False)
+    fig, axes = plt.subplots(len(modes), 1, figsize=(13, 4.6 * len(modes) + 0.6), facecolor=SURF, squeeze=False)
     arms = [a for a in ARMS if any(k.startswith(a + "|") for k in t)]
     w = 0.8 / len(arms)
     for ax, mode in zip(axes[:, 0], modes):
@@ -61,14 +61,14 @@ def fig_a(rep: dict, out: Path, suffix: str) -> None:
         ax.set_title(f"{MODES[mode]}  (n = {n} scenes per arm; bar label = count)", loc="left", color=INK, fontsize=11)
         lat = "   ".join(f"{a}: planning {t[f'{a}|{mode}']['latency_s_median']} s median, "
                          f"{t[f'{a}|{mode}']['steps_median']} env steps" for a in ("K", "H-nat") if f"{a}|{mode}" in t)
-        ax.text(0.0, -0.3, lat, transform=ax.transAxes, color=INK2, fontsize=8.5)
+        ax.text(0.0, -0.26, lat, transform=ax.transAxes, color=INK2, fontsize=8.5)
     h, lab = axes[0, 0].get_legend_handles_labels()
     fig.legend(h, lab, loc="upper center", ncol=len(arms), frameon=False, fontsize=9.5, labelcolor=INK,
                bbox_to_anchor=(0.5, 0.995))
     fig.text(0.01, 0.01, "Same TidyBot+Kinova, same KinDER Shelf3D env, same layer-2 task, same MC-v1 evaluator. "
              "Navigation is SHARED (KinDER) and excluded from planner claims; hatched = KinDER official success "
              "(accepts near-surface releases).\n" + suffix, color=INK2, fontsize=8)
-    fig.subplots_adjust(left=0.04, right=0.99, top=0.9, bottom=0.12, hspace=0.55)
+    fig.subplots_adjust(left=0.04, right=0.99, top=0.9, bottom=0.15, hspace=0.6)
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=150, facecolor=SURF)
 
@@ -96,16 +96,24 @@ def fig_c(rep: dict, out: Path, suffix: str) -> None:
         mk, lab = marks.get(cat, ("x", cat))
         jitter = (int(seed.replace("seed", "")) % 10 - 4.5) * 0.04
         ax.scatter(xs[(arm, mode)] + jitter, g, marker=mk, s=46, color=ARMS[arm][0], edgecolors=SURF, linewidths=1,
-                   zorder=3, label=lab if lab not in seen else None)
-        seen.add(lab)
+                   zorder=3)
+        seen.add((mk, lab))
+    from matplotlib.lines import Line2D
+    handles = [Line2D([], [], marker=mk, ls="", color=INK2, markersize=7, label=lab) for mk, lab in sorted(seen)]
     ax.set_xticks(list(xs.values()), ["K\nprivileged", "H-sym\nprivileged", "H-nat\nprivileged", "K\nperceived",
                                       "H-sym\nperceived", "H-nat\nperceived"], fontsize=9)
     ax.set_ylabel("cube bottom - board-2 top at first release attempt (mm)", color=INK2, fontsize=9)
-    ax.legend(frameon=False, fontsize=8.5, loc="upper left", labelcolor=INK)
+    ax.legend(handles=handles, frameon=False, fontsize=8.5, loc="upper left", labelcolor=INK, title="outcome (marker)",
+              title_fontsize=8.5)
+    n_coll = sum(1 for k, r in rows.items() if r["category"] == "never_attempted_release" and k.split("|")[0] in
+                 ("K", "H-sym", "H-nat"))
     ax.set_title("V9-C  Placement failure anatomy: where each planner releases, relative to KinDER's 5 mm rule",
                  loc="left", color=INK, fontsize=11)
+    fig.text(0.01, 0.05, f"Colour = arm (as in V9-A). Not plotted: {n_coll} episodes that collided (KinDER revert) "
+             "before any release attempt.\nH-nat sits ~5 mm higher than H-sym = cuTAMP's 5 mm sphere padding; perceived "
+             "runs add the +3.2 mm shelf-z / cube-extent bias.", color=INK2, fontsize=8)
     fig.text(0.01, 0.01, suffix, color=INK2, fontsize=8)
-    fig.subplots_adjust(left=0.07, right=0.99, top=0.9, bottom=0.17)
+    fig.subplots_adjust(left=0.07, right=0.99, top=0.9, bottom=0.23)
     fig.savefig(out, dpi=150, facecolor=SURF)
 
 
