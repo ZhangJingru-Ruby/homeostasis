@@ -16,8 +16,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 SURF, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
-ARMS = {"K": ("#2a78d6", "KinDER bilevel (open-loop place)"), "H": ("#eb6834", "Hybrid cuTAMP-Kinova"),
-        "K+GDR0": ("#1baf7a", "KinDER + guarded-descent release"), "H+GDR0": ("#eda100", "Hybrid cuTAMP + GDR")}
+ARMS = {"K": ("#2a78d6", "K: KinDER bilevel"), "K+GDR0": ("#eb6834", "K + GDR0 (exec. layer)"),
+        "H-sym": ("#1baf7a", "H-sym: cuTAMP, margin-compensated"), "H-nat": ("#eda100", "H-nat: cuTAMP, native margins"),
+        "H-nat+GDR0": ("#e87ba4", "H-nat + GDR0 (exec. layer)")}  # reference palette slots 1-5 in bar order
 STAGES = [("plan_found", "plan\nfound"), ("grasp_success", "grasp"), ("carry_success", "carry to\nlayer 2"),
           ("release_success", "release"), ("on_target_layer", "on target\nlayer"), ("strict_clean", "STRICT\nclean"),
           ("official", "official\nKinDER")]
@@ -58,8 +59,8 @@ def fig_a(rep: dict, out: Path, suffix: str) -> None:
         ax.set_yticks([0, 0.5, 1.0], ["0", "50%", "100%"], fontsize=8.5)
         n = max(t[f"{a}|{mode}"]["n"] for a in arms if f"{a}|{mode}" in t)
         ax.set_title(f"{MODES[mode]}  (n = {n} scenes per arm; bar label = count)", loc="left", color=INK, fontsize=11)
-        lat = "   ".join(f"{a}: plan {t[f'{a}|{mode}']['latency_s_median']} s median, "
-                         f"{t[f'{a}|{mode}']['steps_median']} steps" for a in ("K", "H") if f"{a}|{mode}" in t)
+        lat = "   ".join(f"{a}: planning {t[f'{a}|{mode}']['latency_s_median']} s median, "
+                         f"{t[f'{a}|{mode}']['steps_median']} env steps" for a in ("K", "H-nat") if f"{a}|{mode}" in t)
         ax.text(0.0, -0.3, lat, transform=ax.transAxes, color=INK2, fontsize=8.5)
     h, lab = axes[0, 0].get_legend_handles_labels()
     fig.legend(h, lab, loc="upper center", ncol=len(arms), frameon=False, fontsize=9.5, labelcolor=INK,
@@ -79,7 +80,8 @@ def fig_c(rep: dict, out: Path, suffix: str) -> None:
     ax.axhspan(0, 5, color="#e3f1e3", zorder=0)
     ax.text(0.02, 2.5, "KinDER release band 0-5 mm", color=INK2, fontsize=8.5, va="center",
             transform=ax.get_yaxis_transform())
-    xs = {("K", "R1"): 0, ("H", "R1"): 1, ("K", "R2"): 2.5, ("H", "R2"): 3.5}
+    xs = {("K", "R1"): 0, ("H-sym", "R1"): 1, ("H-nat", "R1"): 2, ("K", "R2"): 3.5, ("H-sym", "R2"): 4.5,
+          ("H-nat", "R2"): 5.5}
     marks = {"strict_clean": ("o", "strict clean"), "release_refused": ("^", "release refused"),
              "collision_reverted": ("s", "collision reverted"), "released_off_target": ("D", "off target")}
     seen = set()
@@ -96,8 +98,8 @@ def fig_c(rep: dict, out: Path, suffix: str) -> None:
         ax.scatter(xs[(arm, mode)] + jitter, g, marker=mk, s=46, color=ARMS[arm][0], edgecolors=SURF, linewidths=1,
                    zorder=3, label=lab if lab not in seen else None)
         seen.add(lab)
-    ax.set_xticks(list(xs.values()), ["KinDER\nprivileged", "Hybrid cuTAMP\nprivileged", "KinDER\nperceived",
-                                      "Hybrid cuTAMP\nperceived"], fontsize=9)
+    ax.set_xticks(list(xs.values()), ["K\nprivileged", "H-sym\nprivileged", "H-nat\nprivileged", "K\nperceived",
+                                      "H-sym\nperceived", "H-nat\nperceived"], fontsize=9)
     ax.set_ylabel("cube bottom - board-2 top at first release attempt (mm)", color=INK2, fontsize=9)
     ax.legend(frameon=False, fontsize=8.5, loc="upper left", labelcolor=INK)
     ax.set_title("V9-C  Placement failure anatomy: where each planner releases, relative to KinDER's 5 mm rule",

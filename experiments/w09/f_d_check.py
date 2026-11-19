@@ -2,7 +2,8 @@
 
 Inputs: --hybrid <dir with seed<N>_<R1|R2>/summary.json (+ exec_gdr/result.json)> ; --kgdr <run_episode dir with
 seed<N>_<R1|R2>/result.json> (K+GDR0) ; --p3 <P3 split runs dir> for the K plan-sha consistency check.
-Arms: K (KinDER bilevel, from ref.json), H (hybrid cuTAMP), K+GDR0, H+GDR0. Never collapsed into one score.
+Arms: K (KinDER bilevel, from ref.json), H-nat (hybrid cuTAMP, native margins), H-nat+GDR0, H-sym (--hybrid-sym:
+v1.3 compensation variant), K+GDR0. Never collapsed into one score.
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hybrid", type=Path, required=True)
     ap.add_argument("--kgdr", type=Path)
+    ap.add_argument("--hybrid-sym", type=Path)
     ap.add_argument("--p3", type=Path)
     ap.add_argument("--report", type=Path, required=True)
     a = ap.parse_args()
@@ -48,18 +50,18 @@ def main() -> None:
                                                     ref.get("K_success"), ref.get("K_steps"), ref.get("K_planning_time_s"))
         ex = s.get("exec") or {}
         lat = s.get("cutamp_planning_wall_s")
-        rows[("H", mode, seed)] = row_from_contract(ex.get("contract"), s.get("plan_found"), ex.get("success"),
-                                                    ex.get("steps"), lat)
-        rows[("H", mode, seed)]["stop"] = s.get("stop")
-        rows[("H", mode, seed)]["nav2_planning_s"] = s.get("nav2_planning_time_s")
+        rows[("H-nat", mode, seed)] = row_from_contract(ex.get("contract"), s.get("plan_found"), ex.get("success"),
+                                                        ex.get("steps"), lat)
+        rows[("H-nat", mode, seed)]["stop"] = s.get("stop")
+        rows[("H-nat", mode, seed)]["nav2_planning_s"] = s.get("nav2_planning_time_s")
         g = d / "exec_gdr" / "result.json"
         if g.exists():
             r = json.loads(g.read_text())
-            rows[("H+GDR0", mode, seed)] = row_from_contract(r.get("contract"), s.get("plan_found"), r.get("success"),
-                                                             r.get("steps"), lat)
-            rows[("H+GDR0", mode, seed)]["gdr"] = (r.get("gdr") or {}).get("end")
+            rows[("H-nat+GDR0", mode, seed)] = row_from_contract(r.get("contract"), s.get("plan_found"),
+                                                                 r.get("success"), r.get("steps"), lat)
+            rows[("H-nat+GDR0", mode, seed)]["gdr"] = (r.get("gdr") or {}).get("end")
         elif s.get("plan_found") is False or "undefined" in str(s.get("stop")):
-            rows[("H+GDR0", mode, seed)] = rows[("H", mode, seed)]
+            rows[("H-nat+GDR0", mode, seed)] = rows[("H-nat", mode, seed)]
         if a.p3 is not None:
             q = a.p3 / f"seed{seed}_{mode}" / "result.json"
             if q.exists() and ref.get("K_plan_sha256"):
@@ -68,6 +70,16 @@ def main() -> None:
                     sha_check["equal"] += 1
                 else:
                     sha_check["diff"].append(f"seed{seed}_{mode}")
+    if a.hybrid_sym is not None:
+        for d in sorted(a.hybrid_sym.glob("seed*_R*")):
+            m = re.match(r"seed(\d+)_(R\d)", d.name)
+            if not m or not (d / "summary.json").exists():
+                continue
+            s = json.loads((d / "summary.json").read_text())
+            ex = s.get("exec") or {}
+            rows[("H-sym", m.group(2), int(m.group(1)))] = row_from_contract(
+                ex.get("contract"), s.get("plan_found"), ex.get("success"), ex.get("steps"), s.get("cutamp_planning_wall_s"))
+            rows[("H-sym", m.group(2), int(m.group(1)))]["stop"] = s.get("stop")
     if a.kgdr is not None:
         for f in sorted(a.kgdr.glob("seed*_R*/result.json")):
             m = re.match(r"seed(\d+)_(R\d)", f.parent.name)
@@ -75,7 +87,7 @@ def main() -> None:
             rows[("K+GDR0", m.group(2), int(m.group(1)))] = row_from_contract(
                 r.get("contract"), r.get("plan_found", True), r.get("success"), r.get("steps"), r.get("planning_time_s"))
     table = {}
-    for arm in ("K", "H", "K+GDR0", "H+GDR0"):
+    for arm in ("K", "K+GDR0", "H-sym", "H-nat", "H-nat+GDR0"):
         for mode in ("R1", "R2"):
             rs = [v for (a2, m2, _), v in sorted(rows.items()) if a2 == arm and m2 == mode]
             if not rs:
