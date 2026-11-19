@@ -285,6 +285,7 @@ def run_episode(cfg: EpisodeConfig, out_dir: Path, frame_fn=None, allow_paid: bo
         real_config = real_env_config(cfg)
         env = make_env(cfg)
         probe = KinderProbe(env)  # evaluator-only; installed before reset (as in E1)
+        probe.step_budget = MAX_EVAL_STEPS
         res["real_env_config_is_default"] = not cfg.env_overrides
         obs, info = env.reset(seed=cfg.seed)
         if data_dir is not None:

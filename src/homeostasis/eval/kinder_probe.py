@@ -7,6 +7,8 @@ Reads simulator truth (pybullet AABBs, the env's collision check); nothing here 
   release gap  cube AABB bottom - true layer-2 AABB top (mm) at the release step
   on_top       released with -0.5 <= gap <= 5 mm and the final cube center inside the true board footprint
   clean        official success and 0 reverted plan_exec steps (pre-registered for E2/E3, DECISIONS 2026-11-18)
+  contract     MC-v1 strict manipulation contract (eval/manipulation_contract.py; W09 final sprint), in its own
+               top-level key so the E1-E3 fields above stay byte-identical
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ class KinderProbe:
         self.inner._robot_or_held_object_collision_exists = counted
         self._gi = None
         self.layer_top_z = None
+        self.contract = None      # MC-v1 tracker, created at start_plan_exec
+        self.step_budget = None   # set by the runner (informational for MC-v1 within_step_budget)
 
     def start_plan_exec(self, space) -> None:
         import pybullet as p
@@ -38,6 +42,8 @@ class KinderProbe:
         self.phase = "plan_exec"
         self._gi = field_index(space)[("cube0", "grasp_active")]
         self.layer_top_z = float(p.getAABB(self.inner._shelf_id, LAYER, physicsClientId=self.inner.physics_client_id)[1][2])
+        from homeostasis.eval.manipulation_contract import ContractTracker
+        self.contract = ContractTracker(self.inner)
 
     def cube_geom(self) -> dict:
         import pybullet as p
@@ -54,6 +60,8 @@ class KinderProbe:
             ev["grasp_step"] = n
         if before and action[-1] > 0.5:
             ev["open_attempts_while_grasped"].append(n)
+        if self.contract is not None:
+            self.contract.on_step(bool(before and action[-1] > 0.5))
         if before and not after and ev["release_step"] is None:
             ev["release_step"] = n
             ev["at_release"] = self.cube_geom()
@@ -78,6 +86,8 @@ class KinderProbe:
         clean = bool(success) and not out["reverts"]["plan_exec"]
         out["metrics"] = {"release_gap_mm": gap, "on_top": on_top, "clean": clean, "supported": clean and on_top,
                           "n_reverts_plan_exec": len(out["reverts"]["plan_exec"])}
+        out["contract"] = self.contract.finalize(self.events, len(out["reverts"]["plan_exec"]), bool(success),
+                                                 self.step, self.step_budget)
         if success:
             out["outcome_detail"] = "success"
         elif self.events["release_step"] is None and self.events["open_attempts_while_grasped"]:
