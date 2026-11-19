@@ -244,7 +244,8 @@ def _attach_held(motion_gen, world, obj_to_current_pose, last_js) -> None:
 
 
 # ---------------------------------------------------------------- solve
-def solve(env, q_init, out: Path, seed: int, grasps: np.ndarray | None, support_tol: float, max_loop: float) -> dict:
+def solve(env, q_init, out: Path, seed: int, grasps: np.ndarray | None, support_tol: float, max_loop: float,
+          max_refine: int | None = None) -> dict:
     from cutamp.algorithm import run_cutamp
     from cutamp.config import TAMPConfiguration
     from cutamp.constraint_checker import ConstraintChecker
@@ -266,7 +267,8 @@ def solve(env, q_init, out: Path, seed: int, grasps: np.ndarray | None, support_
     # arm frame -> in_xy is never satisfied (2026-11-19 diag). "obb" is cuTAMP's own rotation-aware option.
     config = TAMPConfiguration(robot=ks.NAME, grasp_dof=4, m2t2_grasps=grasps is not None, curobo_plan=True,
                                max_loop_dur=max_loop, enable_visualizer=False, rr_spawn=False,
-                               experiment_root=str(out), placement_check="obb")
+                               experiment_root=str(out), placement_check="obb",
+                               max_motion_refine_attempts=max_refine)
     tol = {k: (dict(v) if isinstance(v, dict) else v) for k, v in default_constraint_to_tol.items()}
     from cutamp.tamp_domain import StablePlacement as SP
     tol[SP.type][f"{TARGET}_in_xy"] = 1e-3
@@ -333,6 +335,8 @@ def main() -> None:
     ap.add_argument("--max-loop", type=float, default=30.0)
     ap.add_argument("--frame", choices=["K", "S"], default="K")
     ap.add_argument("--bottom-comp-mm", type=float, default=0.0)
+    ap.add_argument("--floor-drop-p1", type=float, default=FLOOR_DROP_P1)
+    ap.add_argument("--max-refine", type=int, default=None, help="cuTAMP max_motion_refine_attempts (budget)")
     a = ap.parse_args()
     setup_logging()
     ks.register()
@@ -343,13 +347,13 @@ def main() -> None:
         half = [ref["plan_obs_fields"][f"cube0.half_extent_{k}"] for k in "xyz"]
         grasps = pitched_grasps(half, a.thetas) if a.frame == "K" else standing_grasps(half)
         for s in a.seeds:
-            env, W, _ = build_env(ref, ref["A"], "holding", floor_drop=FLOOR_DROP_P1, frame=a.frame,
+            env, W, _ = build_env(ref, ref["A"], "holding", floor_drop=a.floor_drop_p1, frame=a.frame,
                                   bottom_comp=a.bottom_comp_mm / 1000)
             o = a.out / f"seed{s}"
             o.mkdir(parents=True, exist_ok=True)
-            r = solve(env, ref["q_init"], o, s, grasps, a.support_tol, a.max_loop)
+            r = solve(env, ref["q_init"], o, s, grasps, a.support_tol, a.max_loop, a.max_refine)
             r.update(frame=a.frame, thetas=a.thetas if a.frame == "K" else None, n_grasps=len(grasps),
-                     floor_drop=FLOOR_DROP_P1, base=ref["A"], q_init=ref["q_init"])
+                     floor_drop=a.floor_drop_p1, max_refine=a.max_refine, base=ref["A"], q_init=ref["q_init"])
             rows.append(r)
     else:
         install_held_start()
@@ -386,7 +390,7 @@ def main() -> None:
                                       bottom_comp=a.bottom_comp_mm / 1000)
                 o = a.out / name / f"seed{s}"
                 o.mkdir(parents=True, exist_ok=True)
-                r = solve(env, q, o, s, None, a.support_tol, a.max_loop)
+                r = solve(env, q, o, s, None, a.support_tol, a.max_loop, a.max_refine)
                 r.update(case=name, base=base, q_init=q, obj_from_grasp=obj_from_grasp.tolist(),
                          held_cube_world=cube_world.tolist())
                 rows.append(r)

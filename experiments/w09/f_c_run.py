@@ -21,7 +21,8 @@ VENV_PY = REPO / ".venv" / "bin" / "python"
 PIXI = ["pixi", "run", "--frozen", "--manifest-path", str(WS / "references" / "tiptop" / "pixi.toml"), "python",
         "-X", "faulthandler"]
 METHOD = {"frame": "S", "bottom_comp_mm": 5.0, "support_tol_m": 0.003, "max_loop_s": 30.0, "cutamp_seed": 0,
-          "placement_check": "obb", "p1_floor_drop_m": 0.008, "grasps": "standing_grasps (6: 2 finger flips x 3 offsets)"}
+          "placement_check": "obb", "p1_floor_drop_m": 0.015, "max_motion_refine_attempts": 25,
+          "grasps": "standing_grasps (6: 2 finger flips x 3 offsets)"}  # v1.3: floor 0.008 -> 0.015, refine cap 25
 
 
 def run(cmd: list[str], cwd: Path, log: Path, rows: list) -> int:
@@ -51,7 +52,8 @@ def main() -> None:
     kin = [str(VENV_PY), str(HERE / "f_c_kinder.py")]
     cu = PIXI + ["cutamp_shelf.py"]
     common = ["--frame", METHOD["frame"], "--bottom-comp-mm", str(METHOD["bottom_comp_mm"]), "--support-tol",
-              str(METHOD["support_tol_m"]), "--max-loop", str(METHOD["max_loop_s"])]
+              str(METHOD["support_tol_m"]), "--max-loop", str(METHOD["max_loop_s"]), "--floor-drop-p1",
+              str(METHOD["p1_floor_drop_m"]), "--max-refine", str(METHOD["max_motion_refine_attempts"])]
     if not (a.skip_ref and (o / "ref" / "ref.json").exists()):
         run(kin + ["ref", "--seed", str(a.seed), "--arm", a.arm, "--cache-root", str(a.cache_root), "--out",
                    str(o / "ref")], REPO, o / "ref.log", cmds)
