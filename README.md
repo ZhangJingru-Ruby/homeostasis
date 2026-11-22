@@ -8,5 +8,6 @@ External dependencies (read-only, pinned by commit/version, not modified here):
 - PRPL `kinder-baselines` @ `0c13d8b` — existing task models, TAMP skills, planners
 - `bilevel_planning` @ `0.1.4` (PyPI) — SESAME solver
 
-See `docs/engineering_architecture_v0.md` in the workspace for the ownership and
-provenance contract. Do not patch upstream checkouts; wrap external APIs here.
+See `docs/interfaces.md` for implemented contracts and
+`../../CONTEXT/ARCHITECTURE.md` in the workspace for the architecture map.
+Do not patch upstream checkouts; wrap external APIs here.
