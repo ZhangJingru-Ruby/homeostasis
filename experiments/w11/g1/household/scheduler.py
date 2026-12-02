@@ -25,13 +25,34 @@ from .robot import StepCounter, move, robot_side_report
 from .scene import SceneBinding
 
 
+PANELS = "overview (viz) | robot base camera | robot wrist camera | witness camera at DESK (viz only, not a robot sensor)"
+
+
+def witness_view(inner) -> np.ndarray:
+    """External visualization camera aimed at the DESK zone. Evaluator/visualization only: never an observation."""
+    import pybullet as p
+    v = p.computeViewMatrix([0.2, -0.6, 1.6], [-1.2, 0.8, 0.8], [0, 0, 1])
+    pr = p.computeProjectionMatrixFOV(50, 16 / 9, 0.05, 20)
+    w, h, rgb, _, _ = p.getCameraImage(640, 360, v, pr, physicsClientId=inner.physics_client_id)
+    return np.asarray(rgb, dtype=np.uint8).reshape(h, w, 4)[..., :3]
+
+
+def viz_strip(env) -> np.ndarray:
+    from homeostasis.eval.kinder_probe import camera_strip
+    inner = env.unwrapped._object_centric_env
+    s = np.asarray(camera_strip(env))[..., :3]
+    return np.concatenate([s, witness_view(inner)[: s.shape[0]]], axis=1)
+
+
 def _caption(img: np.ndarray, lines: list[str]) -> np.ndarray:
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
     im = Image.fromarray(np.asarray(img)[..., :3].astype(np.uint8))
-    pad = Image.new("RGB", (im.width, 18 * len(lines) + 8), (20, 20, 20))
+    lines = (list(lines) + ["", "", ""])[:3] + [PANELS]  # fixed caption height -> equal frame shapes
+    font = ImageFont.load_default(size=26)
+    pad = Image.new("RGB", (im.width, 32 * len(lines) + 10), (20, 20, 20))
     d = ImageDraw.Draw(pad)
     for i, s in enumerate(lines):
-        d.text((8, 4 + 18 * i), s, fill=(235, 235, 235))
+        d.text((10, 5 + 32 * i), s, fill=(235, 235, 235) if i < 3 else (170, 170, 170), font=font)
     out = Image.new("RGB", (im.width, im.height + pad.height))
     out.paste(pad, (0, 0))
     out.paste(im, (0, pad.height))
@@ -41,7 +62,6 @@ def _caption(img: np.ndarray, lines: list[str]) -> np.ndarray:
 def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str, out: Path,
                 save_frames: bool = False, gif: bool = False, ticks: int | None = None) -> dict:
     import shelfplus as sp
-    from homeostasis.eval.kinder_probe import camera_strip
     out.mkdir(parents=True, exist_ok=True)
     t_wall = time.time()
     T = int(ticks or cfg["time"]["ticks"])
@@ -77,7 +97,7 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
 
     def strip_sink(t, tag, pose):
         if gif and pose == tuple(oc["poses"][0]):
-            frames.append(_caption(camera_strip(env), cur["lines"] + [f"robot: observing ({tag}) from fixed pose"]))
+            frames.append(_caption(viz_strip(env), cur["lines"] + [f"robot: observing ({tag}) from fixed pose"]))
 
     observer = Observer(env, counter, mon, [tuple(p) for p in oc["poses"]], mode, truth,
                         {"proxy": emb.body, **inner._cubes}, list(binding.zones),
@@ -112,7 +132,7 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
                 def fr():
                     k["n"] += 1
                     if k["n"] % 8 == 0:
-                        frames.append(_caption(camera_strip(env), cur["lines"]))
+                        frames.append(_caption(viz_strip(env), cur["lines"]))
             mrec, o2, info = move(env, observer.obs, info, mon, counter, action["target"], action["dest"], seed,
                                   gdr=bool(cfg["robot"]["gdr"]), frame=fr)
             mrec["tick"] = t
