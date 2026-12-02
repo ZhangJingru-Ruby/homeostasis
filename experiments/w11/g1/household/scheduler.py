@@ -37,6 +37,19 @@ def witness_view(inner) -> np.ndarray:
     return np.asarray(rgb, dtype=np.uint8).reshape(h, w, 4)[..., :3]
 
 
+def witness_closeups(inner, out: Path, t: int) -> None:
+    """Full-resolution close-ups of the resident zones (visualization only, never an observation)."""
+    import pybullet as p
+    from PIL import Image
+    out.mkdir(parents=True, exist_ok=True)
+    for name, eye, tgt in (("desk", [-0.3, 0.05, 1.45], [-1.1, 0.75, 0.45]),
+                           ("shelf", [1.75, 1.35, 1.45], [2.45, 2.3, 0.9])):
+        v = p.computeViewMatrix(eye, tgt, [0, 0, 1])
+        pr = p.computeProjectionMatrixFOV(55 if name == "desk" else 45, 16 / 9, 0.05, 20)
+        w, h, rgb, _, _ = p.getCameraImage(960, 540, v, pr, physicsClientId=inner.physics_client_id)
+        Image.fromarray(np.asarray(rgb, dtype=np.uint8).reshape(h, w, 4)[..., :3]).save(out / f"t{t:02d}_{name}.png")
+
+
 def viz_strip(env) -> np.ndarray:
     from homeostasis.eval.kinder_probe import camera_strip
     inner = env.unwrapped._object_centric_env
@@ -93,11 +106,12 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
     resident = Resident(behavior, ResidentMemory(rc["theta"], dict(cfg["initial"])), robs, executor, emb)
     truth = TruthAccess(binding, emb)
     oc = cfg["observation"]
-    frames, cur = [], {"lines": []}
+    frames, cur, fmeta = [], {"lines": []}, []
 
     def strip_sink(t, tag, pose):
         if gif and pose == tuple(oc["poses"][0]):
             frames.append(_caption(viz_strip(env), cur["lines"] + [f"robot: observing ({tag}) from fixed pose"]))
+            fmeta.append({"frame": len(frames) - 1, "tick": t, "kind": tag})
 
     observer = Observer(env, counter, mon, [tuple(p) for p in oc["poses"]], mode, truth,
                         {"proxy": emb.body, **inner._cubes}, list(binding.zones),
@@ -109,6 +123,8 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
     moves, obs_log = [], []
     for t in range(T):
         rr = resident.step(t)
+        if gif:
+            witness_closeups(inner, out / "witness", t)
         it, oo = rr["intent"], rr["outcome"]
         cur["lines"] = [f"{scenario} | {policy_name} | seed {seed} | tick {t} (+{15 * t} household-min) | "
                         f"decision obs: {mode} | turn-based, resident paused during MOVE",
@@ -133,6 +149,7 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
                     k["n"] += 1
                     if k["n"] % 8 == 0:
                         frames.append(_caption(viz_strip(env), cur["lines"]))
+                        fmeta.append({"frame": len(frames) - 1, "tick": t, "kind": "move"})
             mrec, o2, info = move(env, observer.obs, info, mon, counter, action["target"], action["dest"], seed,
                                   gdr=bool(cfg["robot"]["gdr"]), frame=fr)
             mrec["tick"] = t
@@ -169,6 +186,7 @@ def run_rollout(cfg: dict, scenario: str, policy_name: str, seed: int, mode: str
     if gif and frames:
         import imageio.v2 as imageio
         imageio.mimsave(out / "loop.gif", frames, duration=0.35, loop=0)
+        (out / "loop_frames.json").write_text(json.dumps(fmeta))
         imageio.mimsave(out / "loop.mp4", [f[: f.shape[0] // 2 * 2, : f.shape[1] // 2 * 2] for f in frames],
                         fps=4, codec="libx264", quality=7, macro_block_size=2)
     env.close()

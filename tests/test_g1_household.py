@@ -260,7 +260,11 @@ def test_observer_never_emits_absent():
 
 
 def test_persistence_after_termination():
-    import persistence
-    r = persistence.job({"seed": 0})
+    """Runs in a subprocess: the G0 P1 place patch is process-global and must not leak into other tests."""
+    import subprocess
+    code = ("import sys, json; sys.path.insert(0, %r); import persistence; "
+            "print('@@JSON@@' + json.dumps(persistence.job({'seed': 0}), default=str))" % str(G1))
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600, cwd=str(ROOT))
+    r = json.loads(out.stdout.rsplit("@@JSON@@", 1)[1].strip())
     assert r["pass"] and r["terminated_seen_before_first_relocation"]
     assert r["state_writes"]["robot_side_writes"] == 0
