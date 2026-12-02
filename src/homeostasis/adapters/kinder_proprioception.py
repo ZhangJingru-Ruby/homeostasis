@@ -85,12 +85,16 @@ class InferencePayload:
 
 def robot_field_indices(space: Any) -> tuple[int, ...]:
     """Verify the public vector schema and return named robot-only indices."""
-    if [obj.name for obj in space.constant_objects] != ["robot", "shelf", "cube0"]:
+    # W11 G0.2: Shelf3D-oN (N >= 1) = robot, shelf, cube0..cube{N-1}; every cube must have cube0's exact schema.
+    # For N = 1 this is the W09 check unchanged.
+    obj_names = [obj.name for obj in space.constant_objects]
+    n_cubes = len(obj_names) - 2
+    if n_cubes < 1 or obj_names != ["robot", "shelf"] + [f"cube{i}" for i in range(n_cubes)]:
         raise ValueError("unexpected KinDER object ordering/schema")
     names: list[tuple[str, str]] = []
     for obj in space.constant_objects:
         features = tuple(space.type_features[obj.type])
-        if features != EXPECTED_SCHEMA[obj.name]:
+        if features != EXPECTED_SCHEMA["cube0" if obj.name.startswith("cube") else obj.name]:
             raise ValueError(f"unexpected KinDER {obj.name} feature schema")
         names.extend((obj.name, field) for field in features)
     if len(names) != int(np.prod(space.shape)):
