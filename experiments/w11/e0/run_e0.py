@@ -121,6 +121,10 @@ def items_for(block: str, e0: dict, runs: Path) -> list[dict]:
             for p in ("Immediate", "History-v0"):
                 for m in ("visibility_filtered+recon", "sg_human+recon"):
                     add(cases[cid], p, "unaware", mode=m)
+    elif block == "sg_full":         # W11 sg-loop: human + objects from robot sensors, reconstructed planning
+        for cid in SG_SUBSET:
+            for p in ("Immediate", "History-v0"):
+                add(cases[cid], p, "unaware", mode="sg_full+recon")
     elif block == "sg_stress":
         for cid in SG_SUBSET:
             for m in SG_STRESS_MODES:

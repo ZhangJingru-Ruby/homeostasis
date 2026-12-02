@@ -80,6 +80,10 @@ def _sg_observer_cls():
     return SGHumanObserver
 
 
+def obs_mode_label(observer) -> str:
+    return "sg_full" if str(getattr(observer, "mode", "")).startswith("human:sensor_grounded|objects:sensor_grounded") else ""
+
+
 def _loop_recon():
     """W11 sg-loop: reconstructed planning for every MOVE (experiments/w11/recon/loop_recon.py)."""
     import sys
@@ -198,10 +202,18 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     elif obs_mode == "vf_sched":                            # W11 A6 (additive): one pose per tick + glance
         obs_cls = _a6_observer_cls()
         obs_mode = "visibility_filtered"
+    extra_kw = {}
+    if obs_mode == "sg_full":                               # W11 sg-loop: human + objects from robot sensors
+        assert recon_bgs is not None, "sg_full requires +recon (no sim identity can reach the planner)"
+        import numpy as _np
+        _loop_recon()
+        from sg_objects import SGFullObserver
+        obs_cls, obs_mode = SGFullObserver, "visibility_filtered"
+        extra_kw = {"binding": binding, "bgs": {k: v.astype(_np.float16).astype(float) for k, v in recon_bgs.items()}}
     observer = obs_cls(env, counter, mon, [tuple(p) for p in oc["poses"]], obs_mode, truth,
                        {"proxy": emb.body, **inner._cubes}, list(binding.zones),
                        oc["coverage_human"], oc["coverage_objects"], int(oc["tau_px"]),
-                       frame_dir=(out / "frames") if save_frames else None)
+                       frame_dir=(out / "frames") if save_frames else None, **extra_kw)
     where = cfg["robot"]["where"]
     if policy_factory is not None:   # PRIVILEGED channel: only E1 condition E may use it (labelled in its tier)
         policy = policy_factory(where, lambda: bool(behavior.committed or executor.holding == case["object"]))
@@ -245,9 +257,17 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
                 action = {"action": "WAIT"}          # perception failed: no MOVE on an unreconstructed world
             else:
                 plan_from = pobs
+        ev_action = action
+        if action["action"] == "MOVE" and obs_mode_label(observer) == "sg_full":
+            # robot-side: its target is a tracker label; the planner slot is the role slot "cube1" (loop_recon).
+            # evaluator-side (truth): which object is physically on DESK_FLOOR; must match the role slot.
+            true_obj = next((o for o, pl in placements().items() if pl == "DESK_FLOOR"), None)
+            recon_log.append({"tick": t, "robot_label": action["target"], "true_object_on_desk_floor": true_obj,
+                              "role_slot": "cube1", "match": true_obj == "cube1"})
+            ev_action = dict(action, target=true_obj or "cube1")
         if action["action"] == "MOVE":
-            mrec, o2, info = move(env, plan_from, info, mon, counter, action["target"], action["dest"], seed,
-                                  gdr=bool(cfg["robot"]["gdr"]))
+            mrec, o2, info = move(env, plan_from, info, mon, counter, "cube1" if ev_action is not action else
+                                  action["target"], action["dest"], seed, gdr=bool(cfg["robot"]["gdr"]))
             mrec["tick"] = t
             moves.append(mrec)
             post = observer.observe(t, "post")
@@ -257,8 +277,9 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
             aware.on_robot_move(t, report, emb.zone)
         else:
             history.attach_robot(action)
-        ev_lite.record(t, rr, action, mrec, executor.holding)
-        ev.record(t, rr, emb.zone, pre, action, forced, mrec, executor.holding)
+        ev_lite.record(t, rr, ev_action if action["action"] == "MOVE" else action, mrec, executor.holding)
+        ev.record(t, rr, emb.zone, pre, ev_action if action["action"] == "MOVE" else action, forced, mrec,
+                  executor.holding)
     for mv, c in zip(moves, ev_lite.consequences(moves)):
         mv["household_consequence"] = c
     lite = ev_lite.summary(moves, T)
