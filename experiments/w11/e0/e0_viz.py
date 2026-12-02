@@ -116,9 +116,10 @@ def v_e0b(causal, opp, out, tag="", title_extra="H0, Unaware"):
     ax.set_xticks(range(0, Tm + 1, 2))
     ax.set_xlabel("probe MOVE tick k (MoveAt(k); privileged schedule, diagnostic only)", fontsize=8, color=INK2)
     hs = [plt.Rectangle((0, 0), 1, 1, color=cols[k]) for k in cols]
-    ax.legend(hs, [f"{lab[k]} {k} vs matched Never (Pareto, 7 effort/A4 components)" for k in cols], fontsize=7,
-              loc="upper right", bbox_to_anchor=(1, 1.08), ncol=4, frameon=False)
-    f.suptitle(f"V-E0b{tag}  Opportunity map: outcome of a single MOVE at tick k, per dev cell ({title_extra}). "
+    ax.legend(hs, [f"{lab[k]} {k}" for k in cols], fontsize=7.5, loc="lower left", bbox_to_anchor=(0, 1.0),
+              ncol=4, frameon=False, title="class vs matched Never (Pareto over 7 effort/A4 components; no scalar)",
+              title_fontsize=7.5, alignment="left")
+    f.suptitle(f"V-E0b{tag}  Opportunity map: outcome of a single MOVE at tick k, per dev cell ({title_extra}).\n"
                "Suffix P = object PARKED at k.  Letters above cells: first MOVE ticks of Immediate (I) / History-v0 (H)",
                fontsize=9.5, color=INK, x=0.01, ha="left")
     f.text(0.01, 0.005, SCOPE, fontsize=7, color=INK2)
@@ -136,8 +137,8 @@ def v_e0c(dist, out):
     t = [x["tick"] for x in pt]
     a1.plot(t, [x["bayes_acc"] for x in pt], color=CAT[0], lw=2, marker="o", ms=4)
     a1.plot(t, [x["base_rate"] for x in pt], color=CAT[1], lw=2, ls="--")
-    a1.text(t[-1] + 0.3, pt[-1]["bayes_acc"], "Bayes accuracy\nfrom public history", fontsize=7.5, color=CAT[0], va="center")
-    a1.text(t[-1] + 0.3, pt[-1]["base_rate"] - 0.04, "base rate\n(majority class)", fontsize=7.5, color=CAT[1], va="center")
+    a1.text(5.6, 0.70, "Bayes accuracy\nfrom public history", fontsize=7.5, color=CAT[0], va="center")
+    a1.text(7.4, 0.33, "base rate\n(majority class)", fontsize=7.5, color=CAT[1], va="center")
     a1.set_ylim(0, 1.05)
     a1.set_xlim(0, t[-1] + 4)
     a1.grid(color=GRID, lw=0.6)
@@ -151,11 +152,11 @@ def v_e0c(dist, out):
         a2.plot([0, p["never_history_divergence_tick"]], [y, y], color=CAT[0], lw=3, solid_capstyle="butt")
         if p["predicted_divergence_tick"] is not None:
             a2.plot(p["predicted_divergence_tick"], y, marker="|", ms=11, color=INK, mew=2)
-        a2.text(p["never_history_divergence_tick"] + 0.3, y, f"{p['ticks_with_identical_history_but_different_commitment']}"
+        a2.text(max(p["never_history_divergence_tick"], p["predicted_divergence_tick"] or 0) + 0.4, y, f"{p['ticks_with_identical_history_but_different_commitment']}"
                 " ticks hidden-diff", fontsize=6, va="center", color=INK2)
     a2.set_yticks(range(len(pairs)))
     a2.set_yticklabels([p["pair"] for p in reversed(pairs)], fontsize=6.5)
-    a2.set_xlabel("ticks of identical public history (bar) | DESIGN §2 predicted divergence (tick mark)", fontsize=8,
+    a2.set_xlabel("ticks of identical public history (bar, measured) | DESIGN §2 v1 formula (tick mark; erratum: see addendum v1.1)", fontsize=8,
                   color=INK2)
     a2.set_xlim(0, 16)
     a2.grid(axis="x", color=GRID, lw=0.6)
@@ -187,7 +188,7 @@ def v_e0d(runs, out):
         for j, a in enumerate(aw):
             for i, p in enumerate(pols):
                 vals = agg[p][a][k]
-                if not vals:
+                if not vals or (p == "Never" and a != "unaware"):   # Never x aware = 3 invariance cases only: not comparable
                     continue
                 x = i + (j - 1) * 0.27
                 ax.bar(x, np.sum(vals), width=0.25, color=CAT[j], edgecolor=SURF, lw=1)
@@ -197,13 +198,15 @@ def v_e0d(runs, out):
         ax.set_title(f"{k} (sum over cases)", fontsize=8, color=INK, loc="left")
         ax.grid(axis="y", color=GRID, lw=0.6)
     hs = [plt.Rectangle((0, 0), 1, 1, color=CAT[j]) for j in range(3)]
-    f.legend(hs, [f"{a} (n cases per bar = 47; Never: witnessed/informed only 3 invariance cases)" if a != "unaware"
-                  else "unaware" for a in aw], loc="upper right", ncol=3, fontsize=7.5, frameon=False)
+    f.legend(hs, list(aw), loc="upper left", bbox_to_anchor=(0.01, 0.95), ncol=3, fontsize=8, frameon=False,
+             title="resident awareness of robot MOVEs (every bar: sum over the same 47 dev cases, E0 grid H0+H2+H3)",
+             title_fontsize=7.5, alignment="left")
     f.suptitle("V-E0d  Human-effort components and A4 Mess per awareness condition (components kept separate; no "
                "scalar, no weights)", fontsize=11, color=INK, x=0.01, ha="left")
-    f.text(0.01, 0.005, SCOPE + "  Never x witnessed/informed bars cover only the 3 invariance cases.", fontsize=7,
-           color=INK2)
-    f.tight_layout(rect=(0, 0.02, 1, 0.93))
+    f.text(0.01, 0.005, SCOPE, fontsize=6.5, color=INK2)
+    f.text(0.01, 0.022, "Never is shown for Unaware only (awareness cannot act without a MOVE; its witnessed/informed "
+           "invariance check ran on 3 cases and is reported in tests/, not here).", fontsize=6.5, color=INK2)
+    f.tight_layout(rect=(0, 0.04, 1, 0.88))
     f.savefig(out / "V-E0d_effort_components.png", dpi=130)
     plt.close(f)
 
