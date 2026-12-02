@@ -62,8 +62,11 @@ def main():
         ("Post-release retreat reverted (env seed 19)", "execution", "detected-only",
          f"E1 held-out: {ex['moves'] - ex['full_move']}/{ex['moves']} MOVEs not full-MOVE, placement still correct",
          "outcomes unaffected; G0 retreat concern"),
-        ("Clock = time since scripted onset", "benchmark construction", "unsupported",
-         "E1: clock-only best at low AF budgets (dev + held-out)", "randomized onsets not run"),
+        ("Planner collision → placement reverted (env seed 25)", "execution", "detected-only",
+         "E1 onset control: 87/1003 MOVEs collision_reverted, all on one layout (RECON slice: seed 7, both modes)",
+         "matched across conditions; post-hoc excl. seed 25: same E1 pattern"),
+        ("Clock = time since scripted onset", "benchmark construction", "partial",
+         "E1 v1: clock-only best at low AF budgets", "randomized onsets (seeds 20–29): gone at AF ≤ 2, residual at AF ≤ 6"),
         ("Shelf-sourced pick / layer→layer MOVE", "execution", "unsupported", "G0.5: shelf-sourced pick fails", "—"),
     ]
     f, ax = plt.subplots(figsize=(17, 0.55 * len(rows) + 1.8), facecolor=SURF)
