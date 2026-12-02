@@ -40,7 +40,7 @@ def main() -> None:
     r = json.loads(a.res.read_text())
     a.out.mkdir(parents=True, exist_ok=True)
     f = plt.figure(figsize=(15, 9.6), facecolor=SURF)
-    gs = f.add_gridspec(2, 3, height_ratios=[1, 1.05], hspace=0.42, wspace=0.28)
+    gs = f.add_gridspec(2, 3, height_ratios=[1, 1.05], hspace=0.42, wspace=0.18)
     # (1) all policy points + constrained fronts
     ax = f.add_subplot(gs[0, 0])
     style(ax)
@@ -58,7 +58,7 @@ def main() -> None:
     ax.set_xlabel("total access failures (sum over cases)", fontsize=8, color=INK2)
     ax.set_ylabel("total Mess ticks (A4, G = 4)", fontsize=8, color=INK2)
     ax.set_title("Each dot = one policy (grid point); line = min Mess at AF budget", fontsize=8.5, color=INK, loc="left")
-    ax.legend(fontsize=7, frameon=False, loc="upper right")
+    ax.legend(fontsize=6.8, frameon=False, loc="upper left", bbox_to_anchor=(0.0, -0.13), ncol=2)
     # (2) paired D_k - C_k, B_k - A_k with CI, per component
     for j, (pref, other, title) in enumerate((("D", "C", "human history: D_k − C_k (same k)"),
                                               ("B", "A", "current human obs: B_k − A_k (same k)"))):
@@ -95,9 +95,10 @@ def main() -> None:
         ax.set_xticks(range(len(ks)))
         ax.set_xticklabels(ks, fontsize=7.5)
         ax.set_yticks(range(len(fams)))
-        ax.set_yticklabels(fams, fontsize=7.5)
+        ax.set_yticklabels(fams if j == 0 else [], fontsize=7.5)
         ax.grid(False)
-        ax.set_title(f"D_k − C_k per family: mean Δ {comp} per case (blue = D lower)", fontsize=8.5, color=INK, loc="left")
+        ax.set_title(f"{comp.replace('_', ' ')}: D_k − C_k per case\n(per family; blue = human history lower)",
+                     fontsize=8.5, color=INK, loc="left")
     f.suptitle(f"V9  E1 information ablation ({a.tag}) — what each information source buys, as an outcome vector "
                "(no scalar)", fontsize=11.5, color=INK, x=0.01, ha="left")
     f.text(0.01, 0.012, f"Population: {a.population}. Tier T2-embodied, decision = visibility_filtered (privileged gating, "
