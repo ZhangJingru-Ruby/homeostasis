@@ -70,8 +70,56 @@ def run_id(case: dict, policy: str, awareness: str, probe_k: int | None = None, 
     return rid + ("" if mode == "visibility_filtered" else f"|{mode}")
 
 
+def _sg_observer_cls():
+    """A5 Stage 3: human channel from the frozen A5 detector on robot RGB-D (experiments/w11/a5/sg_observer.py)."""
+    import sys
+    a5 = Path(__file__).resolve().parents[2] / "a5"
+    if str(a5) not in sys.path:
+        sys.path.insert(0, str(a5))
+    from sg_observer import SGHumanObserver
+    return SGHumanObserver
+
+
+SCENE_CONDITIONS = ("decoy_shelfside", "occluder_desk")
+
+
+def add_scene_condition(inner, binding, cond: str) -> dict:
+    """Static VISUAL-ONLY stress bodies (no collision shape, mass 0), declared geometry from a5_v1.toml [frames]:
+    decoy_shelfside = white human-sized capsule (r 0.2, len 1.2, z 0.8) at the SHELF_SIDE zone pose (the A5 FP case);
+    occluder_desk   = brown panel (half 0.05 x 0.35 x 0.95) at 0.15 of the way from the DESK zone pose toward the
+                      S2-6 wrist camera position (fixed, from the A5 calibration render), facing the camera."""
+    import math
+    import tomllib
+    import pybullet as p
+    assert cond in SCENE_CONDITIONS, cond
+    f = tomllib.loads((Path(__file__).resolve().parents[2] / "a5" / "configs" / "a5_v1.toml").read_text())["frames"]
+    cid = inner.physics_client_id
+    zx, zy = (float(v) for v in binding.zones[("SHELF_SIDE" if cond == "decoy_shelfside" else "DESK")][:2])
+    if cond == "decoy_shelfside":
+        vis = p.createVisualShape(p.GEOM_CAPSULE, radius=0.2, length=1.2, rgbaColor=f["white_rgba"], physicsClientId=cid)
+        bid = p.createMultiBody(0, -1, vis, [zx, zy, 0.8], [0, 0, 0, 1], physicsClientId=cid)
+        return {"condition": cond, "body": "visual_capsule", "xyz": [zx, zy, 0.8]}
+    cam = list(OCCLUDER_CAM_XY)
+    dx, dy = cam[0] - zx, cam[1] - zy
+    d = math.hypot(dx, dy)
+    ux, uy = dx / d, dy / d
+    fr = f["occluder_frac_to_camera"]
+    cx, cy = zx + ux * d * fr, zy + uy * d * fr
+    he = f["occluder_half_extents"]
+    vis = p.createVisualShape(p.GEOM_BOX, halfExtents=he, rgbaColor=f["occluder_rgba"], physicsClientId=cid)
+    bid = p.createMultiBody(0, -1, vis, [cx, cy, he[2]], p.getQuaternionFromEuler([0, 0, math.atan2(uy, ux)]),
+                            physicsClientId=cid)
+    return {"condition": cond, "body": "visual_panel", "xyz": [round(cx, 3), round(cy, 3), he[2]], "cam_xy": cam}
+
+
+# S2-6 wrist camera xy from FK at the fixed pose (A5 calibration frame data/seed200/s200_c00_nominal_S2-6_wrist.npz,
+# T[:2, 3]; identical across seeds). Declared constant so the robot does not move before tick 0.
+OCCLUDER_CAM_XY = (-0.3006, 0.2985)
+
+
 def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str = "visibility_filtered",
-             probe_k: int | None = None, save_frames: bool = False) -> dict:
+             probe_k: int | None = None, save_frames: bool = False, policy_factory=None) -> dict:
+    """policy_factory (additive, W11 E1): callable(where, privileged_commitment_fn) -> policy; None = E0 behaviour."""
     import shelfplus as sp
     e0 = load_e0()
     cfg = household_cfg(e0, case["household"])
@@ -85,7 +133,7 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
            "probe_k": probe_k, "policy_tier": PROBE_TIER if probe_k is not None else "contender",
            "awareness": awareness, "observer_mode": mode, "T": T, "env_seed": seed,
            "intervention_start": case["intervention_start"], "config_version": e0["version"],
-           "tier": "T2-embodied, decision=" + mode + ", planning=privileged", "turn_based": True}
+           "tier": "T2-embodied, decision=" + (mode.replace("sg_human", "sg_human(human:sensor_grounded|objects:visibility_filtered)")) + ", planning=privileged", "turn_based": True}
     res["patch"] = sp.apply_layer_place_patch()
     env = sp.make_env(2, allow_state_access=True)
     obs, info = env.reset(seed=seed)
@@ -112,13 +160,24 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     aware = ResidentAwareness(awareness, memory, behavior, ResidentSight(binding))
     truth = TruthAccess(binding, emb)
     oc = cfg["observation"]
-    observer = Observer(env, counter, mon, [tuple(p) for p in oc["poses"]], mode, truth,
-                        {"proxy": emb.body, **inner._cubes}, list(binding.zones),
-                        oc["coverage_human"], oc["coverage_objects"], int(oc["tau_px"]),
-                        frame_dir=(out / "frames") if save_frames else None)
+    obs_mode, _, scene_cond = mode.partition("+")          # W11 A5 Stage 3 (additive): "<observer>[+<scene>]"
+    stress = add_scene_condition(inner, binding, scene_cond) if scene_cond else None
+    res["scene_condition"] = stress
+    obs_cls = Observer
+    if obs_mode == "sg_human":
+        obs_cls = _sg_observer_cls()
+        obs_mode = "visibility_filtered"                    # parent path for the object channel; label replaced
+    observer = obs_cls(env, counter, mon, [tuple(p) for p in oc["poses"]], obs_mode, truth,
+                       {"proxy": emb.body, **inner._cubes}, list(binding.zones),
+                       oc["coverage_human"], oc["coverage_objects"], int(oc["tau_px"]),
+                       frame_dir=(out / "frames") if save_frames else None)
     where = cfg["robot"]["where"]
-    policy = MoveAt(where, probe_k, case["object"]) if probe_k is not None else \
-        POLICIES[policy_name](where, int(cfg["policy"]["history_v0_m"]))
+    if policy_factory is not None:   # PRIVILEGED channel: only E1 condition E may use it (labelled in its tier)
+        policy = policy_factory(where, lambda: bool(behavior.committed or executor.holding == case["object"]))
+        res["policy_tier"] = getattr(policy, "tier", "contender")
+    else:
+        policy = MoveAt(where, probe_k, case["object"]) if probe_k is not None else \
+            POLICIES[policy_name](where, int(cfg["policy"]["history_v0_m"]))
     history = PublicHistory(int(cfg["time"]["tick_household_min"]))
     objects = sorted(inner._cubes)
     placements = lambda: {o: binding.placement_of(o) for o in objects}  # noqa: E731

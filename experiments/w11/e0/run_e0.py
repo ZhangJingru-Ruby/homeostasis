@@ -30,6 +30,12 @@ NEVER_INV = ("H0:S-Finish:c2", "H0:S-Pause-visible:p4:c2", "H2:S-Finish:c4")
 PROBES_W = ("H0:S-Finish-linger:c4:l1", "H0:S-Finish-linger:c4:l3", "H0:S-Pause-visible:p1:c4",
             "H0:S-Pause-visible:p2:c4", "H0:S-Pause-visible:p4:c4", "H0:S-Pause-visible:p6:c4")
 AWARENESS = ("unaware", "witnessed", "informed")
+# A5 Stage 3 (integration branch): declared H0 subset incl. linger and Away-Release; stress = visual-only scene bodies
+SG_SUBSET = ("H0:S-Finish:c2", "H0:S-Finish-linger:c4:l1", "H0:S-Finish-linger:c4:l3", "H0:S-Pause-visible:p2:c4",
+             "H0:S-Pause-visible:p4:c2", "H0:S-Pause-visible:p4:c4", "H0:S-Pause-away:p4:c2", "H0:S-Away-Release:s1:c2",
+             "H0:S-Away-Release:s3:c4")
+SG_STRESS_MODES = ("visibility_filtered+occluder_desk", "sg_human+occluder_desk", "visibility_filtered+decoy_shelfside",
+                   "sg_human+decoy_shelfside")
 TIMING_KEYS = ("wall_clock_s", "planning_time_s", "exec_time_s", "wall_s", "observation_wall_s")
 
 
@@ -102,6 +108,18 @@ def items_for(block: str, e0: dict, runs: Path) -> list[dict]:
         for cid in ids:
             for k in never_detection_ticks(runs, cid):
                 add(cases[cid], "MoveAt", aw, k=k)
+    elif block == "sg_compat":
+        for c in compat_cases(e0):
+            for p in ("Never", "Immediate", "History-v0"):
+                add(c, p, "unaware", mode="sg_human")
+    elif block == "sg_subset":
+        for cid in SG_SUBSET:
+            for p in ("Never", "Immediate", "History-v0"):
+                add(cases[cid], p, "unaware", mode="sg_human")
+    elif block == "sg_stress":
+        for cid in SG_SUBSET:
+            for m in SG_STRESS_MODES:
+                add(cases[cid], "History-v0", "unaware", mode=m)
     else:
         raise ValueError(block)
     return it
