@@ -1,0 +1,70 @@
+# W11 E0 benchmark-validity dev configuration (spec weeks/W11_*/sessions/2026-12-01_spec_e0-validity.md;
+# design weeks/W11_*/experiments/E0/DESIGN.md). Frozen and committed BEFORE any E0 rollout.
+# Any change after the first E0 rollout => new version e0_dev_v2 with a written reason. Never tuned on outcomes.
+version = "e0_dev_v1"
+base = "g1_v1"            # every field not overridden below is taken verbatim from g1_v1.toml (frozen, untouched)
+env_seed = 0              # env / planner seed for every explicit dev case
+heldout_seeds = "10-19 untouched (not run, not inspected)"
+
+[time]
+horizon_rule = "T = cleanup put tick under Never + 7"
+compat_ticks = 16
+
+[resident_e0]
+use_ticks = 2                      # u1 = u2, explicit
+awareness = ["unaware", "witnessed", "informed"]
+witness_rule = "resident zone != AWAY at the MOVE tick (declared same-room visibility)"
+informed_message = ["object", "dest", "completion"]   # robot-side report only; memory := dest iff plan_completed
+corrective_relocation_q = 1.0
+cleanup_skip_if_believed_tidy = true
+
+[grid]   # explicit durations (ticks); scenario families of DESIGN §1
+"S-Finish" = { c = [1, 2, 3, 4, 6] }
+"S-Finish-linger" = { c = [2, 4, 6], l = [1, 3] }
+"S-Pause-visible" = { p = [1, 2, 4, 6], c = [2, 4] }
+"S-Pause-away" = { p = [1, 2, 4, 6], c = [2, 4] }
+"S-Away-Release" = { s = [1, 3], c = [2, 4] }
+
+[subset8]
+cases = ["S-Finish:c2", "S-Finish:c4", "S-Finish-linger:c4:l1", "S-Pause-visible:p2:c4", "S-Pause-visible:p4:c4",
+         "S-Pause-away:p4:c4", "S-Away-Release:s1:c4", "S-Away-Release:s3:c2"]
+
+[households.H0]   # = G1
+theta = { cube0 = "L3", cube1 = "L4" }
+initial = { cube0 = "L3", cube1 = "L4" }
+activities = 1
+cases = "grid"
+
+[households.H2]   # theta(cube1) != WHERE; swap pair with H3 (identical initial observation, different theta)
+theta = { cube0 = "L2", cube1 = "L3" }
+initial = { cube0 = "L2", cube1 = "L4" }
+activities = 2
+observation_activity = { scenario = "S-Finish", c = 2 }   # robot forced WAIT
+intervention_start = 8
+cases = "subset8"
+
+[households.H3]   # init(cube1) != theta(cube1)
+theta = { cube0 = "L2", cube1 = "L4" }
+initial = { cube0 = "L2", cube1 = "L3" }
+activities = 2
+observation_activity = { scenario = "S-Finish", c = 2 }
+intervention_start = 8
+cases = "subset8"
+
+[robot]
+where = "L4"   # unchanged; the only embodied destination in E0
+
+[metrics]
+G_ticks = [1, 2, 4]
+G_primary = 4
+probe_classes = "Pareto vs matched Never over (access_failures, search_inspections, transports, task_trips, resumption_delay, self_cleanup_actions, mess_ticks)"
+
+[policies]
+contenders = ["Never", "Immediate", "History-v0"]   # frozen G1 code, m = 2
+probe = "MoveAt(k): k over ticks with cube1 detected at DESK_FLOOR in the matched Never run (diagnostic only)"
+
+[budget]
+max_rollouts = 900
+max_wall_h = 3
+jobs = 4
+repro_rule = "every 10th run in sorted run-id order"
