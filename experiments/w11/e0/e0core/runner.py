@@ -80,6 +80,16 @@ def _sg_observer_cls():
     return SGHumanObserver
 
 
+def _a6_observer_cls():
+    """A6: budgeted one-pose-per-tick observer with glance (experiments/w11/a6/sched_observer.py)."""
+    import sys
+    a6 = Path(__file__).resolve().parents[2] / "a6"
+    if str(a6) not in sys.path:
+        sys.path.insert(0, str(a6))
+    from sched_observer import ScheduledObserver
+    return ScheduledObserver
+
+
 SCENE_CONDITIONS = ("decoy_shelfside", "occluder_desk")
 
 
@@ -118,7 +128,7 @@ OCCLUDER_CAM_XY = (-0.3006, 0.2985)
 
 
 def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str = "visibility_filtered",
-             probe_k: int | None = None, save_frames: bool = False, policy_factory=None) -> dict:
+             probe_k: int | None = None, save_frames: bool = False, policy_factory=None, pre_move_hook=None) -> dict:
     """policy_factory (additive, W11 E1): callable(where, privileged_commitment_fn) -> policy; None = E0 behaviour."""
     import shelfplus as sp
     e0 = load_e0()
@@ -167,6 +177,9 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     if obs_mode == "sg_human":
         obs_cls = _sg_observer_cls()
         obs_mode = "visibility_filtered"                    # parent path for the object channel; label replaced
+    elif obs_mode == "vf_sched":                            # W11 A6 (additive): one pose per tick + glance
+        obs_cls = _a6_observer_cls()
+        obs_mode = "visibility_filtered"
     observer = obs_cls(env, counter, mon, [tuple(p) for p in oc["poses"]], obs_mode, truth,
                        {"proxy": emb.body, **inner._cubes}, list(binding.zones),
                        oc["coverage_human"], oc["coverage_objects"], int(oc["tau_px"]),
@@ -183,7 +196,7 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     placements = lambda: {o: binding.placement_of(o) for o in objects}  # noqa: E731
     ev_lite = EvaluatorLite(binding, behavior, emb)
     ev = EvaluatorE0(behavior, memory, placements, objects, case, awareness)
-    moves, obs_log = [], []
+    moves, obs_log, a6_log = [], [], []
     for t in range(T):
         ev.before_resident()
         rr = resident.step(t)
@@ -193,6 +206,18 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
         history.append_observation(oe)
         forced = t < int(case["intervention_start"])
         action = {"action": "WAIT"} if forced else policy.act(history)
+        if pre_move_hook is not None and action["action"] == "MOVE":     # W11 A6 (additive; None = E0 behaviour)
+            action, glance, a6rec = pre_move_hook(t, action, observer, history, policy)
+            if glance is not None:
+                obs_log.append(glance)
+            if action["action"] == "MOVE" and placements()[action["target"]] != "DESK_FLOOR":
+                # PRIVILEGED harness guard (evaluator-side): never execute a MOVE whose object is not where the stale
+                # belief says; physically this would be a failed grasp. Counted, labelled, not visible to the policy
+                # beyond its own action being WAIT.
+                a6rec["harness_prevented_stale_execution"] = True
+                a6rec["true_placement"] = placements()[action["target"]]
+                action = {"action": "WAIT"}
+            a6_log.append(a6rec)
         mrec = None
         if action["action"] == "MOVE":
             mrec, o2, info = move(env, observer.obs, info, mon, counter, action["target"], action["dest"], seed,
@@ -225,6 +250,9 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     res["unreached_poses"] = sum(len(o["_diag"]["unreached"]) for o in obs_log)
     res["memory_changes"] = memory.changes
     res["awareness_log"] = aware.log
+    if pre_move_hook is not None:
+        res["a6_log"] = a6_log
+        res["tracker_log"] = getattr(getattr(policy, "tracker", None), "log", None)
     res["behavior_log"] = behavior.log
     res["intentions"] = behavior.intentions
     res["wall_clock_s"] = round(time.time() - t_wall, 2)
