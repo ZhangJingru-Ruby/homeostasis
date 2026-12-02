@@ -1,0 +1,28 @@
+# W11 A5 minimal sensor-grounded human observation (spec weeks/W11_*/sessions/2026-12-01_spec_a5-sensor-human-observation.md).
+# [frames] is declared BEFORE any A5 frame is rendered. Detector parameters are fitted on the calibration split only and
+# frozen in A5/calib/a5_v1_params.json, committed before the first test-split evaluation.
+version = "a5_v1"
+base = "g1_v1"                      # poses, zones, placements from the frozen G1 config
+poses = [["S2", 6], ["S2", 1]]      # = g1_v1 [observation].poses
+calib_seeds = [200, 201, 202, 203, 204, 205, 206, 207, 208, 209]
+test_seeds = [210, 211, 212, 213, 214, 215, 216, 217, 218, 219]   # disjoint from household held-out 10-19
+
+[frames]
+zones = ["DESK", "SHELF_SIDE"]
+jitter_radius_m = 0.25              # proxy base position uniform in a disk around the declared zone pose
+yaw_offsets_deg = [0, 90, 180, 270] # nominal condition: one frame set per yaw per zone
+held_object = "cube1"
+cube1_placements = ["L4", "DESK_FLOOR"]   # drawn per seed (scene variation); cube0 at L3 as G1
+occlusion_levels = [0.25, 0.5, 0.75]      # target fraction of proxy width hidden by a visual panel; label = measured
+occluder_rgba = [0.45, 0.30, 0.20, 1.0]   # furniture-like brown panel, visual only
+occluder_half_extents = [0.05, 0.35, 0.95]
+occluder_frac_to_camera = 0.15
+distractors = ["white_capsule_no_proxy", "white_box_with_proxy", "pale_floor_cover_with_proxy"]
+white_rgba = [0.9, 0.9, 0.9, 1.0]
+floor_cover_rgba = [0.85, 0.85, 0.82, 1.0]   # pale 2 mm visual floor cover (floor+walls are one textured
+                                           # stage mesh, so the floor itself cannot be recoloured)
+floor_cover_box = [-0.27, 0.2, 0.001, 3.7, 6.5, 0.001]   # centre xyz, half extents (room floor AABB)
+absent = ["AWAY_cube1_L4", "AWAY_cube1_DESK_FLOOR"]
+
+[labels]
+store = "eval-only: A5/labels (jsonl + packed proxy masks); never imported by human_detector.py"
