@@ -113,6 +113,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", default="0,1,2")
+    ap.add_argument("--ignore-gap", action="store_true", help="BASELINE: position-only identity (unwatched gaps ignored)")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     allres = {"params": P, "cases": {}}
@@ -125,7 +126,7 @@ def main() -> None:
         order = sorted(CASES, key=lambda n: any(ex.get("identical") for _, _, ex in CASES[n]))
         for name in order:
             ticks = CASES[name]
-            r = run_case(h, name, ticks, bgs)
+            r = run_case(h, name, [(pl, False if a.ignore_gap else g, ex) for pl, g, ex in ticks], bgs)
             allres["cases"][f"{name}|s{seed}"] = r
             last = r["ticks"][-1]
             print(seed, name, "dup", sum(t["duplicates"] for t in r["ticks"]), "miss", sum(len(t["misses"]) for t in r["ticks"]),
@@ -134,7 +135,7 @@ def main() -> None:
                   "last", [(i["label"], i["how"], i["gt"], i["n_views"]) for i in last["instances"]], last["track_status"], flush=True)
         h.env.close()
     allres["wall_s"] = round(time.time() - t0, 1)
-    (a.out / "a4_suite.json").write_text(json.dumps(allres, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x)))
+    (a.out / ("a4_suite_baseline_position_only.json" if a.ignore_gap else "a4_suite.json")).write_text(json.dumps(allres, indent=1, default=lambda x: x.tolist() if hasattr(x, "tolist") else str(x)))
 
 
 if __name__ == "__main__":
