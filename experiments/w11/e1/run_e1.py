@@ -54,12 +54,14 @@ def items_for(block: str, policies: list[str], modes=("visibility_filtered",)) -
     from e0core.cases import all_cases
     from e0core.config import load_e0
     from e0core.runner import run_id
-    from e1_cases import heldout_cases
+    from e1_cases import heldout_cases, heldout_cases_onset
     e0 = load_e0()
     if block == "dev":
         cases = [c for c in all_cases(e0) if c["household"] == "H0"]
     elif block in ("heldout", "robust"):
         cases = heldout_cases(e0)
+    elif block == "heldout_onset":
+        cases = heldout_cases_onset(e0)
     else:
         raise ValueError(block)
     it = []

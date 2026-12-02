@@ -32,3 +32,25 @@ def heldout_cases(e0: dict, seeds=HELDOUT_SEEDS) -> list[dict]:
                      e1_eval="e1_eval_v1")
             out.append(c)
     return out
+
+
+ONSET_SEEDS = tuple(range(20, 30))      # e1_eval_v2_onset: fresh held-out seeds (spec 2026-12-02_spec_e1-onset-control.md)
+ONSET_RANGE = (0, 6)
+
+
+def heldout_cases_onset(e0: dict, seeds=ONSET_SEEDS) -> list[dict]:
+    """e1_eval_v1 with ONE change: the activity onset a0 ~ U{0..6} (resident idles AWAY before it)."""
+    from e0core.cases import _activity, case_name
+    u = int(e0["resident_e0"]["use_ticks"])
+    out = []
+    for s in seeds:
+        for f in FAMILIES:
+            params = draw_params(s, f)
+            a0 = int(np.random.default_rng([s, FAMILIES.index(f), 11]).integers(ONSET_RANGE[0], ONSET_RANGE[1] + 1))
+            act = _activity("cube1#1", f, params, u, a0)
+            name = case_name(f, params)
+            out.append({"case_id": f"H0:e1o{s}:{name}:a{a0}", "kind": "grid", "household": "H0", "family": f,
+                        "params": params, "activities": [act], "intervention_start": 0,
+                        "T": act["timeline"]["cleanup_put"] + 7, "env_seed": s, "object": "cube1", "e1_seed": s,
+                        "onset": a0, "e1_eval": "e1_eval_v2_onset"})
+    return out
