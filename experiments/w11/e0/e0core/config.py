@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import tomllib
 from pathlib import Path
 
@@ -11,7 +12,9 @@ from household.scene import load_config as load_g1
 E0_CONFIG_DIR = Path(__file__).resolve().parents[1] / "configs"
 
 
-def load_e0(name: str = "e0_dev_v1") -> dict:
+def load_e0(name: str | None = None) -> dict:
+    """Default e0_dev_v1; env E0_CONFIG selects another version (e.g. e0_dev_v2 for the H4 runs). Additive hook."""
+    name = name or os.environ.get("E0_CONFIG", "e0_dev_v1")
     return tomllib.loads((E0_CONFIG_DIR / f"{name}.toml").read_text())
 
 

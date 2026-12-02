@@ -175,13 +175,18 @@ def main() -> None:
     ap.add_argument("--e0dir", type=Path, required=True)
     ap.add_argument("--block", required=True)
     ap.add_argument("--dry", action="store_true", help="list the run ids only")
+    ap.add_argument("--households", default="", help="comma list; keep only these households (v2 H4 runs)")
+    ap.add_argument("--runs-subdir", default="runs", help="output dir under --e0dir (v2: runs_v2)")
     a = ap.parse_args()
     e0 = e0core_config()
     jobs = int(e0["budget"]["jobs"])
     if a.block == "repro":
         return repro(a.e0dir, jobs)
-    runs = a.e0dir / ("runs_pilot" if a.block == "pilot" else "runs")
-    items = items_for(a.block, e0, a.e0dir / "runs")
+    runs = a.e0dir / ("runs_pilot" if a.block == "pilot" else a.runs_subdir)
+    items = items_for(a.block, e0, runs)
+    if a.households:
+        keep = set(a.households.split(","))
+        items = [i for i in items if i["case"]["household"] in keep]
     if a.dry:
         print(len(items))
         for i in items:
