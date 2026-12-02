@@ -80,6 +80,16 @@ def _sg_observer_cls():
     return SGHumanObserver
 
 
+def _loop_recon():
+    """W11 sg-loop: reconstructed planning for every MOVE (experiments/w11/recon/loop_recon.py)."""
+    import sys
+    r = Path(__file__).resolve().parents[2] / "recon"
+    if str(r) not in sys.path:
+        sys.path.insert(0, str(r))
+    import loop_recon
+    return loop_recon
+
+
 def _a6_observer_cls():
     """A6: budgeted one-pose-per-tick observer with glance (experiments/w11/a6/sched_observer.py)."""
     import sys
@@ -158,6 +168,13 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     emb.set_zone("SHELF_SIDE")
     mon = sp.MultiObjectMonitor(env)
     counter = StepCounter()
+    recon_bgs, recon_log = None, []
+    if "recon" in mode.split("+")[1:]:          # W11 sg-loop (additive): reconstructed planning for every MOVE
+        lr = _loop_recon()
+        emb.set_zone("AWAY")
+        recon_bgs = lr.calibrate_background(env, inner, guard, counter, mon)   # declared calibration, before tick 0
+        guard.set_cube_poses("scenario_setup", {o: binding.resting_pose(p) for o, p in cfg["initial"].items()}, tick=-1)
+        emb.set_zone("SHELF_SIDE")
     state = {"obs": refresh_obs(env)}
 
     def refresh():
@@ -170,7 +187,8 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     aware = ResidentAwareness(awareness, memory, behavior, ResidentSight(binding))
     truth = TruthAccess(binding, emb)
     oc = cfg["observation"]
-    obs_mode, _, scene_cond = mode.partition("+")          # W11 A5 Stage 3 (additive): "<observer>[+<scene>]"
+    obs_mode, *mflags = mode.split("+")                  # W11 (additive): "<observer>[+<scene>][+recon]"
+    scene_cond = next((f for f in mflags if f in SCENE_CONDITIONS), "")
     stress = add_scene_condition(inner, binding, scene_cond) if scene_cond else None
     res["scene_condition"] = stress
     obs_cls = Observer
@@ -219,8 +237,16 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
                 action = {"action": "WAIT"}
             a6_log.append(a6rec)
         mrec = None
+        plan_from = observer.obs
+        if recon_bgs is not None and action["action"] == "MOVE":
+            pobs, rrec = _loop_recon().plan_obs(env, inner, binding, counter, mon, recon_bgs)
+            recon_log.append({"tick": t, **rrec})
+            if pobs is None:
+                action = {"action": "WAIT"}          # perception failed: no MOVE on an unreconstructed world
+            else:
+                plan_from = pobs
         if action["action"] == "MOVE":
-            mrec, o2, info = move(env, observer.obs, info, mon, counter, action["target"], action["dest"], seed,
+            mrec, o2, info = move(env, plan_from, info, mon, counter, action["target"], action["dest"], seed,
                                   gdr=bool(cfg["robot"]["gdr"]))
             mrec["tick"] = t
             moves.append(mrec)
@@ -250,6 +276,9 @@ def run_case(case: dict, policy_name: str, awareness: str, out: Path, mode: str 
     res["unreached_poses"] = sum(len(o["_diag"]["unreached"]) for o in obs_log)
     res["memory_changes"] = memory.changes
     res["awareness_log"] = aware.log
+    if recon_bgs is not None:
+        res["recon_log"] = recon_log
+        res["tier"] = res["tier"].replace("planning=privileged", "planning=reconstructed(perceived cube poses + declared priors)")
     if pre_move_hook is not None:
         res["a6_log"] = a6_log
         res["tracker_log"] = getattr(getattr(policy, "tracker", None), "log", None)

@@ -114,16 +114,25 @@ def run(seed: int, mode: str) -> dict:
     return rec
 
 
+def _job(item):
+    import traceback
+    try:
+        return run(*item)
+    except BaseException as e:  # noqa: BLE001
+        return {"seed": item[0], "mode": item[1], "error": f"{type(e).__name__}: {e}", "tb": traceback.format_exc()[-1500:]}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", default="0,1,2,3,4")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    import multiprocessing as mp
+    items = [(s, mode) for s in [int(x) for x in a.seeds.split(",")] for mode in ("privileged", "reconstructed")]
     rows = []
-    for s in [int(x) for x in a.seeds.split(",")]:
-        for mode in ("privileged", "reconstructed"):
-            r = run(s, mode)
+    with mp.get_context("spawn").Pool(4, maxtasksperchild=1) as pool:      # one fresh process per run (as E0)
+        for r in pool.imap(_job, items):
             rows.append(r)
             print(json.dumps(r, default=str), flush=True)
     (a.out / "recon_results.json").write_text(json.dumps({"views": [list(v) for v in VIEW_POSES], "rows": rows}, indent=1,
