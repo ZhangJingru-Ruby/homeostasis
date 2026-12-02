@@ -213,7 +213,7 @@ def main() -> None:
             ax.set_title(f"pose {pose} wrist — {tag}", loc="left", fontsize=8, color=INK)
     axs[0, 0].legend(fontsize=7, loc="lower left", frameon=True)
     fig.suptitle("V-A5d  Sensor-derived coverage: declared zone volumes projected into the robot views; a sample is "
-                 "occluded when the measured depth is closer than the sample", x=0.01, ha="left", color=INK,
+                 "\noccluded when the measured depth is closer than the sample", x=0.01, ha="left", color=INK,
                  fontsize=10)
     fig.text(0.01, 0.005, SCOPE + " Points outside the image are out of FOV (not drawn).", fontsize=7, color=INK2)
     fig.tight_layout(rect=(0, 0.02, 1, 0.95))
