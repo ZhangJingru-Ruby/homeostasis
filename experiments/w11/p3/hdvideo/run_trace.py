@@ -30,11 +30,12 @@ def sha():
 
 
 def run(household, program, variant, policy, seed, out: Path, env="shelf3d", binding=None, households=None,
-        world_factory=None, observer_factory=None, prov=None, footer=None, forced=None, awareness="unaware"):
+        world_factory=None, observer_factory=None, prov=None, footer=None, forced=None, awareness="unaware",
+        intentions=None, cleanup_reaction="search", policy_obj=None):
     b = SceneBinding.load(binding) if binding else SceneBinding.load()
     p = HouseholdProfile.from_config(load_households(households) if households else load_households(), household)
-    it = draw_intentions(p, rng_streams(household, seed)["intentions"], program=program,
-                         forced={"params": {"variant": variant, **(forced or {})}})
+    it = intentions or draw_intentions(p, rng_streams(household, seed)["intentions"], program=program,
+                                       forced={"params": {"variant": variant, **(forced or {})}})
     t0 = time.time()
     if world_factory:
         w = world_factory(b, p, seed)
@@ -56,10 +57,12 @@ def run(household, program, variant, policy, seed, out: Path, env="shelf3d", bin
             "footer": footer or (f"{tag} · app {sha()} · hh2 p2-v1 · obs: {obs.tier[:60]} · planning privileged · "
                                  "resident proxy visual-only")}
     demo = TraceDemo(w, b, p, it, policy, prov=prov, meta=meta)
-    pol = POLICIES[policy](b.robot["destinations"], b.robot["default_where"], k=2 if policy == "ProbeMove" else 5,
-                           workspace=b.roles["workspace"], workspace_zone=b.roles["workspace_zone"])
+    pol = policy_obj or POLICIES[policy](b.robot["destinations"], b.robot["default_where"],
+                                         k=2 if policy == "ProbeMove" else 5,
+                                         workspace=b.roles["workspace"], workspace_zone=b.roles["workspace_zone"])
     r = run_episode(p, b, w, pol, HouseholdBelief(household, b.roles["workspace"], b.roles["workspace_zone"]),
                     seed=seed, observer=obs, intentions=it, awareness=awareness, out=out / tag,
+                    cleanup_reaction=cleanup_reaction,
                     hooks={"created": demo.created, "decision": demo.decision, "after_move": demo.after_move,
                            "move_frame": demo.move_frame})
     r.pop("_objects")

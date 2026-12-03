@@ -50,6 +50,22 @@ OFF_POSE = [6.0, 6.0, -3.0, 0.0, 0.0, 0.0, 1.0]
 STATES = ("detected", "ambiguous", "not_detected_covered", "unobserved")
 
 
+LOCAL_LOOK_D, LOCAL_LOOK_RAISE = 0.6, 0.45   # declared (WP3 local-look test: ~1 mm / 0 deg at all WORKTOP slots)
+
+
+def local_look_pose(b, placement: str):
+    """Declared local observation pose for a robot source placement: base LOCAL_LOOK_D from the placement's rect
+    centre on the line from the robot's reset origin, facing it; arm = reset arm with the wrist raised."""
+    import math
+    from household.robot import ARM_HOME, WRIST_JOINT
+    r = b.placements[placement].rect
+    cx, cy = (r[0] + r[1]) / 2, (r[2] + r[3]) / 2
+    yaw = math.atan2(cy, cx)
+    arm = list(ARM_HOME)
+    arm[WRIST_JOINT] += LOCAL_LOOK_RAISE
+    return [cx - LOCAL_LOOK_D * math.cos(yaw), cy - LOCAL_LOOK_D * math.sin(yaw), yaw], arm
+
+
 def fk_cameras(obs, space) -> dict:
     from homeostasis.adapters.kinder_proprioception import PinnedRobotKinematics, extract_simulated_proprioception
     from homeostasis.adapters.kinder_rgbd import calibration_to_matrices
@@ -104,6 +120,7 @@ class SensorObserver:
         self.h_cov = set(self.b.observation["human_zones"])
         self._eval_px: dict = {}
         self.shadow = False
+        self.local_poses = {pl: local_look_pose(self.b, pl) for pl in self.b.robot["sources"]}
         self.bg = self._calibrate()
         self.shadow = True
         self.tracker = SemanticTracker({o: self.b.resting_pose(pl, s)[:3] for o, (pl, s) in s0.items()})
@@ -122,9 +139,41 @@ class SensorObserver:
         w.guard.set_cube_poses("scenario_setup", {c: OFF_POSE for c in w.inner._cubes}, tick=-1)
         w.set_resident_zone("AWAY")
         bgs = {v["view"]: v["depth"] for v in self._views()}
+        for pl, (base, arm) in self.local_poses.items():
+            bgs.update({v["view"]: v["depth"] for v in self._views_at(base, arm, f"local-{pl}")})
         w.guard.set_cube_poses("scenario_setup", saved, tick=-1)
         w.obs = w.refresh_obs(w.env) if hasattr(w, "refresh_obs") else w.obs
         return bgs
+
+    def _views_at(self, base, arm, tag) -> list[dict]:
+        import g07_proxy as gp
+        from household.robot import goto
+        w = self.w
+        w.obs, rep = goto(w.env, w.counter, base, arm, w.mon)
+        cams = fk_cameras(w.obs, w.env.observation_space)
+        v = gp.render_views(w.inner, {})
+        return [{"view": f"{tag}_{cam}", "rgb": np.asarray(f["rgb"])[..., :3], "depth": np.asarray(f["depth"], float),
+                 "K": cams[cam][0], "T": cams[cam][1]} for cam, f in v.items()]
+
+    def local_look(self, target: str, gate_m: float = 0.15) -> dict | None:
+        """One local observation before a MOVE (Mentor Lens 5): drive to the declared local pose of the target's
+        sensed placement, detect against that pose's declared empty-scene depth, take the single instance within
+        gate_m of the target's sensed position, and return its masks (+ views) for the planning-pose fit. None if the
+        target is not found there (-> refusal; no fallback)."""
+        import cube_tracker as ct
+        idf = (self.last.get("identified") or {}).get(target)
+        if idf is None or idf["placement"] not in self.local_poses:
+            return None
+        base, arm = self.local_poses[idf["placement"]]
+        views = self._views_at(base, arm, f"local-{idf['placement']}")
+        inst = ct.fuse([d for v in views for d in ct.detect_view(v, self.bg[v["view"]])])
+        near = [i for i in inst if np.linalg.norm(np.asarray(i["xyz"][:2]) - np.asarray(idf["xyz"][:2])) < gate_m]
+        if len(near) != 1:
+            return {"found": False, "n_near": len(near)}
+        it = near[0]
+        self.views_last = self.views_last + views
+        return {"found": True, "xyz": [float(x) for x in it["xyz"]], "views": sorted({d["view"] for d in it["dets"]}),
+                "_masks": [(d["view"], d["_mask"]) for d in it["dets"]], "placement": idf["placement"]}
 
     def _views(self) -> list[dict]:
         import g07_proxy as gp
@@ -335,6 +384,7 @@ class ShelfSensorWorld(ShelfWorld):
         return None
 
     glance = False      # pre-execution glance (A6 idea): re-observe just before planning; off in the turn-based loop
+    local_look = True   # one local observation of the target before planning (WP3 repair 2, Mentor Lens 5)
 
     def robot_move(self, obj: str, dest: str, t: float, frame=None) -> dict:
         if self.glance:
@@ -351,7 +401,19 @@ class ShelfSensorWorld(ShelfWorld):
             return {"target": obj, "dest": dest, "source": None, "t": t, "tier": self.tier, "cube": self.cube_of[obj],
                     "completion": why, "placed": False, "robot_time_s": 0.0, "outcome_class": "reconstruction_refusal"
                     if why.startswith("refused_target") else "capability_refusal"}
+        look = None
+        if self.local_look:
+            look = self.sensor.local_look(obj)
+            if not look or not look.get("found"):
+                return {"target": obj, "dest": dest, "source": None, "t": t, "tier": self.tier,
+                        "cube": self.cube_of[obj], "completion": "refused_local_look_target_not_found",
+                        "placed": False, "robot_time_s": 0.0, "outcome_class": "perception_failure",
+                        "local_look": {k: v for k, v in (look or {}).items() if not k.startswith("_")}}
+            self.sensor.last["identified"][obj] = {**self.sensor.last["identified"][obj], "_masks": look["_masks"],
+                                                   "views": look["views"], "local_look_xyz": look["xyz"]}
         plan_obs, led = build_planning_obs(self, self.sensor, obj)
+        if look:
+            led["fields"][f"{self.cube_of[obj]}.pose"] += " · LOCAL LOOK (declared local pose)"
         if plan_obs is None:
             return {"target": obj, "dest": dest, "source": None, "t": t, "tier": self.tier, "cube": self.cube_of[obj],
                     "completion": f"refused_{led.get('refusal')}", "placed": False, "robot_time_s": 0.0,
