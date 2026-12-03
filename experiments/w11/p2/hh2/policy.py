@@ -32,20 +32,21 @@ class Policy:
     name = "base"
     tier = "public"
 
-    def __init__(self, destinations: list[str], default_where: str, k: int = 5, p_thresh: float = 0.25) -> None:
+    def __init__(self, destinations: list[str], default_where: str, k: int = 5, p_thresh: float = 0.25,
+                 workspace: str = WORKSPACE, workspace_zone: str = WORKSPACE_ZONE) -> None:
         self.dest, self.default_where, self.k, self.p_thresh = list(destinations), default_where, int(k), p_thresh
+        self.ws, self.wz = workspace, workspace_zone
 
     def act(self, history, belief=None) -> dict:
         raise NotImplementedError
 
-    @staticmethod
-    def candidates(entry: dict) -> list[str]:
-        return [o for o, at in sorted(entry["obs"]["objects"].items()) if at == WORKSPACE]
+    def candidates(self, entry: dict) -> list[str]:
+        return [o for o, at in sorted(entry["obs"]["objects"].items()) if at == self.ws]
 
     def _absent_for(self, history) -> int:
         n = 0
         for e in reversed(history.entries):
-            if e["obs"]["human"].get(WORKSPACE_ZONE) == "detected":
+            if e["obs"]["human"].get(self.wz) == "detected":
                 break
             n += 1
         return n
@@ -95,20 +96,27 @@ class WaitK(Policy):
 
 
 class BeliefRef(Policy):
+    """Reference accumulator policy (NOT a proposed method). Optional observe-first schedule: WAIT during the first
+    `observe_episodes` episodes of a household (evidence is otherwise censored by the robot's own MOVEs), then act.
+    WHEN: pooled household P(return | elapsed absence) < p_thresh with n >= 2 samples, else the WaitK default.
+    WHERE: most frequent non-robot resting destination of that object among robot destinations, else default."""
     name = "BeliefRef"
+    observe_episodes = 0
 
     def act(self, history, belief=None) -> dict:
         e = history.entries[-1]
         c = self.candidates(e)
+        if belief is not None and len(belief.episodes_seen) <= self.observe_episodes:
+            return {"action": "WAIT", "why": f"observe-first episode {len(belief.episodes_seen)}/{self.observe_episodes}"}
         if not c:
             return {"action": "WAIT", "why": "none"}
-        if e["obs"]["human"].get(WORKSPACE_ZONE) == "detected":
+        if e["obs"]["human"].get(self.wz) == "detected":
             return {"action": "WAIT", "why": "resident at workspace"}
         t = e["t"]
         for o in c:
             t_open = belief.open.get(o) if belief else None
             elapsed = (t - t_open) if t_open is not None else 0.0
-            p, n = belief.p_return(o, elapsed) if belief else (None, 0)
+            p, n = belief.p_return(None, elapsed) if belief else (None, 0)
             if p is None or n < 2:
                 if self._absent_for(history) < self.k:
                     continue
@@ -122,6 +130,11 @@ class BeliefRef(Policy):
             return self._move(o, dest, why + (f"; WHERE {dest} from {nw} obs" if w else f"; default WHERE {dest}"),
                               history)
         return {"action": "WAIT", "why": "evidence says the resident may still return"}
+
+
+class BeliefRefObserveFirst(BeliefRef):
+    name = "BeliefRef-observe2"
+    observe_episodes = 2
 
 
 class OracleRelease(Policy):
@@ -158,4 +171,4 @@ class ProbeMove(Policy):
                           history)
 
 
-POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, OracleRelease, ProbeMove)}
+POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, BeliefRefObserveFirst, OracleRelease, ProbeMove)}

@@ -28,6 +28,8 @@ class HouseholdBelief:
         self.when: dict[str, dict] = defaultdict(lambda: {"returns": [], "put_back": 0, "no_return_by_end": 0,
                                                           "censored_robot": 0})
         self.open: dict[str, float] = {}          # obj -> time the resident left while obj parked (per episode)
+        self.pending: dict[str, tuple] = {}       # obj -> (t resident back, gap) awaiting use / put-back evidence
+        self.censored: list[dict] = []
         self.last_seen_at: dict[str, str | None] = {}
         self.resident_at_ws = False
         self.updates: list[dict] = []             # provenance trail: event -> belief change
@@ -35,11 +37,17 @@ class HouseholdBelief:
 
     # ------------------------------------------------------------------ ingestion (robot-side, public events only)
     def begin_episode(self, episode_id: int) -> None:
-        self.open, self.last_seen_at, self.resident_at_ws = {}, {}, False
+        self.open, self.pending, self.last_seen_at, self.resident_at_ws = {}, {}, {}, False
         self.episodes_seen.append(int(episode_id))
 
     def ingest(self, events: list[dict], obs: dict) -> None:
+        """Parked interval for object o: opens when o is seen on the workspace while the resident is not seen at the
+        workspace zone; when the resident is seen there again the gap is held pending; it resolves as
+          return    o is next seen WITH_RESIDENT or put down on the workspace by a non-robot agent (used again),
+          put_back  o is next relocated by a non-robot agent to a storage placement,
+        or is censored by a robot MOVE of o (censored_robot, with the elapsed time) or the episode end."""
         t = obs["t"]
+        at_ws = obs["human"].get(self.wz) == "detected"
         for e in events:
             ty, o = e["type"], e.get("obj")
             if ty in ("relocated", "put_down_inferred") and e.get("actor") == "not_robot":
@@ -47,36 +55,55 @@ class HouseholdBelief:
                 if to != self.ws:
                     self.where[o][to] += 1
                     self._u(t, e, f"where[{o}][{to}] += 1")
-                if o in self.open:
-                    if to == self.ws:
-                        self._close(o, t, "return", e)
-                    else:
-                        self._close(o, t, "put_back", e)
-            elif ty == "held_inferred" and o in self.open:
-                self._close(o, t, "return", e)
-            elif ty in ("robot_move",) and e.get("completion") in ("abstract_success", "plan_completed") and o in self.open:
-                self._close(o, t, "censored_robot", e)
-        self.resident_at_ws = obs["human"].get(self.wz) == "detected"
+                if o in self.pending:
+                    self._resolve(o, t, "return" if to == self.ws else "put_back", e)
+                elif o in self.open and to != self.ws:
+                    self._resolve_open(o, t, "put_back", e)
+            elif ty == "held_inferred":
+                if o in self.pending:
+                    self._resolve(o, t, "return", e)
+            elif ty == "robot_move" and e.get("completion") in ("abstract_success", "plan_completed"):
+                for d in (self.open, self.pending):
+                    if o in d:
+                        t0 = d.pop(o)
+                        t0 = t0[0] if isinstance(t0, tuple) else t0
+                        self.when[o]["censored_robot"] += 1
+                        self.censored.append({"obj": o, "elapsed": round(t - t0, 1)})
+                        self._u(t, e, f"when[{o}].censored_robot (elapsed {t - t0:.0f}s)")
+        if at_ws:
+            for o in list(self.open):
+                gap = t - self.open.pop(o)
+                self.pending[o] = (t, gap)
+                self._u(t, {"type": "resident_back_at_workspace", "obj": o}, f"pending[{o}] gap={gap:.0f}s")
+        self.resident_at_ws = at_ws
         for o, at in obs["objects"].items():
             self.last_seen_at[o] = at
-            if at == self.ws and not self.resident_at_ws and o not in self.open:
+            if at == self.ws and not at_ws and o not in self.open and o not in self.pending:
                 self.open[o] = t
                 self._u(t, {"type": "parked_interval_open", "obj": o}, f"open[{o}] = {t}")
+            if o in self.pending and not at_ws and at == self.ws:
+                # resident left again without using o: the earlier visit was not a use of o; reopen from now
+                self.pending.pop(o)
+                self.open[o] = t
 
     def end_episode(self, t_end: float) -> None:
-        for o in list(self.open):
+        for o in list(self.open) + list(self.pending):
             self.when[o]["no_return_by_end"] += 1
             self._u(t_end, {"type": "episode_end", "obj": o}, f"when[{o}].no_return_by_end += 1")
-            del self.open[o]
+        self.open, self.pending = {}, {}
 
-    def _close(self, o, t, kind, ev) -> None:
-        gap = t - self.open.pop(o)
-        w = self.when[o]
+    def _resolve(self, o, t, kind, ev) -> None:
+        _, gap = self.pending.pop(o)
         if kind == "return":
-            w["returns"].append(round(gap, 1))
+            self.when[o]["returns"].append(round(gap, 1))
         else:
-            w[kind] += 1
+            self.when[o][kind] += 1
         self._u(t, ev, f"when[{o}].{kind}" + (f" gap={gap:.0f}s" if kind == "return" else " += 1"))
+
+    def _resolve_open(self, o, t, kind, ev) -> None:
+        self.open.pop(o)
+        self.when[o][kind] += 1
+        self._u(t, ev, f"when[{o}].{kind} += 1")
 
     def _u(self, t, ev, change) -> None:
         self.updates.append({"t": t, "episode": self.episodes_seen[-1] if self.episodes_seen else None,
@@ -91,17 +118,20 @@ class HouseholdBelief:
         best = max(sorted(c), key=lambda k: c[k])
         return best, int(sum(self.where[obj].values()))
 
-    def p_return(self, obj: str, elapsed: float) -> tuple[float | None, int]:
-        w = self.when[obj]
-        n = len(w["returns"]) + w["put_back"] + w["no_return_by_end"]
+    def p_return(self, obj: str | None, elapsed: float) -> tuple[float | None, int]:
+        """obj None = pooled over all objects (household-level timing habit)."""
+        ws = [self.when[obj]] if obj else list(self.when.values())
+        rets = [g for w in ws for g in w["returns"]]
+        neg = sum(w["put_back"] + w["no_return_by_end"] for w in ws)
+        n = len(rets) + neg
         if n == 0:
             return None, 0
-        later = sum(1 for g in w["returns"] if g > elapsed)
-        denom = later + w["put_back"] + w["no_return_by_end"]
+        later = sum(1 for g in rets if g > elapsed)
+        denom = later + neg
         return (later / denom if denom else 0.0), n
 
     def summary(self) -> dict:
-        return {"household_id": self.hid, "episodes": list(self.episodes_seen),
+        return {"household_id": self.hid, "episodes": list(self.episodes_seen), "censored": list(self.censored),
                 "where": {o: dict(c) for o, c in self.where.items()},
                 "when": {o: copy.deepcopy(v) for o, v in self.when.items()}, "n_updates": len(self.updates)}
 
@@ -109,12 +139,13 @@ class HouseholdBelief:
 class BeliefStore:
     """Persistent robot memory keyed by household id (cross-household isolation by construction)."""
 
-    def __init__(self) -> None:
+    def __init__(self, workspace: str = "WORKTOP", workspace_zone: str = "DESK") -> None:
         self._b: dict[str, HouseholdBelief] = {}
+        self.ws, self.wz = workspace, workspace_zone
 
     def get(self, household_id: str) -> HouseholdBelief:
         if household_id not in self._b:
-            self._b[household_id] = HouseholdBelief(household_id)
+            self._b[household_id] = HouseholdBelief(household_id, self.ws, self.wz)
         return self._b[household_id]
 
     def households(self) -> list[str]:

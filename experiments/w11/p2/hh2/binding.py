@@ -56,6 +56,8 @@ class SceneBinding:
             self.routes[(a, b)] = [tuple(p) for p in pts]
             self.routes[(b, a)] = [tuple(p) for p in reversed(pts)]
         self.robot = dict(cfg["robot"])
+        self.roles = {"workspace": "WORKTOP", "workspace_zone": "DESK", "away_zone": "AWAY", "prep_region": "PREP",
+                      "slot_park": "park", "slot_prep": "prep", "slot_side": "side", **cfg.get("roles", {})}
         self.observation = dict(cfg.get("observation", {}))
 
     @classmethod

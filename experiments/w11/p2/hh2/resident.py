@@ -372,4 +372,4 @@ class Resident:
                     if rem is not None and rem != HELD and self.p.acceptable(o, rem, self.context()):
                         continue      # believes it is already acceptable: no action (believed-tidy skip)
                     yield from self.put_back(a["id"] + ":cleanup", o)
-                yield from self.go("AWAY", "tidy", a["id"] + ":cleanup")
+                yield from self.go(self.b.roles["away_zone"], "tidy", a["id"] + ":cleanup")

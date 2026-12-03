@@ -31,6 +31,8 @@ def _abandon(r, act, why):
 
 
 def reading(r, act: str, v: dict):
+    WS, WZ, AW, PR = (r.b.roles[k] for k in ("workspace", "workspace_zone", "away_zone", "prep_region"))
+    SP, SQ, SS = (r.b.roles[k] for k in ("slot_park", "slot_prep", "slot_side"))
     r._event(act, "start", v["variant"])
     r._event(act, "step", "fetch book")
     r._set_commit(act, "book", "held")
@@ -38,34 +40,34 @@ def reading(r, act: str, v: dict):
     if how == "not_found":
         yield from _abandon(r, act, "book not found")
         return
-    yield from r.go("DESK", "retrieve" if how == "searched" else "activity", act)
+    yield from r.go(WZ, "retrieve" if how == "searched" else "activity", act)
     r._event(act, "step", "read")
     yield from r.use(act, v["read1_s"], ["book"], "read1")
     variant = v["variant"]
     if variant == "finish":
-        yield from r.put("book", "WORKTOP", "activity", act, slot="park")
+        yield from r.put("book", WS, "activity", act, slot=SP)
         r._event(act, "complete", "finished in one sitting")
-        yield from r.go("AWAY", "activity", act)
+        yield from r.go(AW, "activity", act)
         return
     # interruption: park the book (still needed), then pause away or fetch the mug
-    yield from r.put("book", "WORKTOP", "activity", act, slot="park")
+    yield from r.put("book", WS, "activity", act, slot=SP)
     r._set_commit(act, "book", "parked_needed")
     if variant in ("pause_resume", "pause_abandon"):
         r._event(act, "suspend", "pause away")
-        yield from r.go("AWAY", "activity", act)
+        yield from r.go(AW, "activity", act)
         yield from r.wait(v["pause_s"], "pause", act)
         if variant == "pause_abandon":
             r._event(act, "abandon", "did not come back to the book")
             return
         r._event(act, "resume", "back to reading")
-        yield from r.go("DESK", "activity", act)
+        yield from r.go(WZ, "activity", act)
     else:  # mug: leave to retrieve another object, then resume
         r._event(act, "suspend", "fetch mug")
         r._event(act, "step", "fetch mug")
         r._set_commit(act, "mug", "held")
         how_m = yield from r.acquire(act, "mug")
         if how_m != "not_found":
-            yield from r.bring_to(act, "mug", how_m, "WORKTOP", "side")
+            yield from r.bring_to(act, "mug", how_m, WS, SS)
             r._set_commit(act, "mug", "in_use")
         r._event(act, "resume", "back to reading with the mug")
     r._event(act, "step", "take book again")
@@ -73,7 +75,7 @@ def reading(r, act: str, v: dict):
     if how == "not_found":
         yield from _abandon(r, act, "book not found on return")
         return
-    yield from r.go("DESK", "retrieve" if how == "searched" else "activity", act)
+    yield from r.go(WZ, "retrieve" if how == "searched" else "activity", act)
     r._set_commit(act, "book", "held")
     r._event(act, "step", "read")
     if variant == "mug":           # read, then drink: the mug is needed again (object-specific requirement)
@@ -81,19 +83,21 @@ def reading(r, act: str, v: dict):
         r._event(act, "step", "drink from mug")
         how_m = yield from r.acquire(act, "mug")
         if how_m != "not_found":
-            yield from r.go("DESK", "retrieve" if how_m == "searched" else "activity", act)
+            yield from r.go(WZ, "retrieve" if how_m == "searched" else "activity", act)
             yield from r.use(act, 30.0, ["mug"], "drink (declared 30 s)")
-            yield from r.put("mug", "WORKTOP", "activity", act, slot="side")
+            yield from r.put("mug", WS, "activity", act, slot=SS)
         r._event(act, "step", "read")
         yield from r.use(act, v["read2_s"] / 2, ["book"], "read2b")
     else:
         yield from r.use(act, v["read2_s"], ["book"], "read2")
-    yield from r.put("book", "WORKTOP", "activity", act, slot="park")
+    yield from r.put("book", WS, "activity", act, slot=SP)
     r._event(act, "complete", "finished reading")
-    yield from r.go("AWAY", "activity", act)
+    yield from r.go(AW, "activity", act)
 
 
 def cooking(r, act: str, v: dict):
+    WS, WZ, AW, PR = (r.b.roles[k] for k in ("workspace", "workspace_zone", "away_zone", "prep_region"))
+    SP, SQ, SS = (r.b.roles[k] for k in ("slot_park", "slot_prep", "slot_side"))
     fut = v["variant"]
     r._event(act, "start", fut)
     r._event(act, "step", "fetch spice + bowl")
@@ -104,9 +108,9 @@ def cooking(r, act: str, v: dict):
         if hows[o] == "not_found":
             yield from _abandon(r, act, f"{o} not found")
             return
-    yield from r.go("DESK", "retrieve" if "searched" in hows.values() else "activity", act)
-    yield from r.put("bowl", "WORKTOP", "activity", act, slot="park")
-    yield from r.put("spice", "WORKTOP", "activity", act, slot="prep")
+    yield from r.go(WZ, "retrieve" if "searched" in hows.values() else "activity", act)
+    yield from r.put("bowl", WS, "activity", act, slot=SP)
+    yield from r.put("spice", WS, "activity", act, slot=SQ)
     for o in ("spice", "bowl"):
         r._set_commit(act, o, "in_use")
     r._event(act, "step", "cook step 1 (spice + bowl)")
@@ -115,10 +119,10 @@ def cooking(r, act: str, v: dict):
     r._set_commit(act, "bowl", "parked_needed")
     r._set_commit(act, "spice", "parked_needed" if fut == "future_A" else "released")
     r._event(act, "suspend", "steps away")
-    yield from r.go("AWAY", "activity", act)
+    yield from r.go(AW, "activity", act)
     yield from r.wait(v["away_s"], "away", act)
     r._event(act, "resume", "returns to the kitchen")
-    yield from r.go("DESK", "activity", act)
+    yield from r.go(WZ, "activity", act)
     if fut == "future_A":
         r._event(act, "step", "needs spice again")
         for o in ("spice", "bowl"):
@@ -127,11 +131,11 @@ def cooking(r, act: str, v: dict):
             if how == "not_found":
                 yield from _abandon(r, act, f"{o} not found on return")
                 return
-            yield from r.go("DESK", "retrieve" if how == "searched" else "activity", act)
+            yield from r.go(WZ, "retrieve" if how == "searched" else "activity", act)
         r._event(act, "step", "cook step 2 (spice + bowl)")
         yield from r.use(act, v["cook2_s"], ["spice", "bowl"], "cook2")
-        yield from r.put("bowl", "WORKTOP", "activity", act, slot="park")
-        yield from r.put("spice", "WORKTOP", "activity", act, slot="prep")
+        yield from r.put("bowl", WS, "activity", act, slot=SP)
+        yield from r.put("spice", WS, "activity", act, slot=SQ)
     else:
         r._event(act, "step", "knead: needs bowl + clear PREP")
         r._set_commit(act, "bowl", "held")
@@ -139,17 +143,17 @@ def cooking(r, act: str, v: dict):
         if how == "not_found":
             yield from _abandon(r, act, "bowl not found on return")
             return
-        yield from r.go("DESK", "retrieve" if how == "searched" else "activity", act)
-        res = yield from r.clear_region(act, "PREP", keep_held=("bowl",))
+        yield from r.go(WZ, "retrieve" if how == "searched" else "activity", act)
+        res = yield from r.clear_region(act, PR, keep_held=("bowl",))
         r._event(act, "step", "clear PREP: " + (",".join(res["cleared"]) or "already clear"))
-        p = yield from r.put("bowl", "WORKTOP", "activity", act, slot="prep")
+        p = yield from r.put("bowl", WS, "activity", act, slot=SQ)
         if not p.get("ok"):
             yield from _abandon(r, act, "PREP still occupied")
             return
         r._event(act, "step", "knead in PREP (bowl)")
         yield from r.use(act, v["cook2_s"], ["bowl"], "cook2")
     r._event(act, "complete", "dish done")
-    yield from r.go("AWAY", "activity", act)
+    yield from r.go(AW, "activity", act)
 
 
 PROGRAMS = {"reading": reading, "cooking": cooking}
