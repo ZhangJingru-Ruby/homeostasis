@@ -288,3 +288,56 @@ def test_binding_roles_default_and_prpl():
                                       workspace_zone="STAGING_SIDE"),
                     HouseholdBelief("H_AB", "STAGING", "STAGING_SIDE"), seed=100, intentions=it)
     assert list(r["completion"].values())[0]["status"] == "completed" and r["effort"]["by_category_s"].get("clear", 0) > 0
+
+
+# ------------------------------------------------------------------ Ruby 2026-12-03: §6b coverage default, reaction variant
+def test_default_t1_coverage_is_binding_calibration():
+    from hh2.history import SymbolicObserver
+    o = SymbolicObserver(B)
+    assert "calibrated" in o.tier and {"L3:a", "L4:a"}.isdisjoint(o.slot_cov) and "L2:a" in o.slot_cov
+    assert SymbolicObserver(B, "declared").slot_cov is None
+    assert run("H_AA", "cooking", "future_A")["observer_tier"] == o.tier          # episode default = binding default
+    assert SymbolicObserver(SceneBinding.load("prpl_lab3d_p2")).slot_cov is None  # PrplLab3D: explicit declared
+
+
+def test_coverage_must_be_stated_and_match_binding():
+    import tomllib
+    from hh2.binding import CONFIG_DIR
+    from hh2.history import SymbolicObserver
+    cfg = tomllib.loads((CONFIG_DIR / "shelf3d_plus_p2.toml").read_text())
+    del cfg["observation"]["slot_coverage"]
+    with pytest.raises(ValueError):
+        SymbolicObserver(SceneBinding(cfg))                                        # no silent default
+    cal = json.loads((CONFIG_DIR / "shelf3d_plus_p2_coverage.json").read_text())
+    cal["slots"].pop("L2:a")
+    with pytest.raises(ValueError):
+        SymbolicObserver(B, cal)                                                   # calibration must cover all slots
+    with pytest.raises(ValueError):
+        SymbolicObserver(SceneBinding.load("prpl_lab3d_p2"), "shelf3d_plus_p2_coverage.json")  # wrong binding
+
+
+EQ1 = ("find", "retrieve", "clear", "recover")
+
+
+def test_cleanup_reaction_trust_removes_only_the_cleanup_search():
+    s = run("H_AA", "cooking", "future_B", policy="OracleRelease")
+    t = run("H_AA", "cooking", "future_B", policy="OracleRelease", cleanup_reaction="trust")
+    cl = [x for x in s["_objects"]["resident"].records if (x["activity"] or "").endswith(":cleanup") and x["category"] in EQ1]
+    assert cl                                                                      # search: missing -> find (+ recover)
+    assert not [x for x in t["_objects"]["resident"].records
+                if (x["activity"] or "").endswith(":cleanup") and x["category"] in EQ1]
+    # hand identity: the only eq.-1 difference is the cleanup search/recovery of the search resident
+    assert math.isclose(s["effort"]["C_H_s"] - t["effort"]["C_H_s"], sum(x["duration_s"] for x in cl), abs_tol=1e-3)
+    res = t["_objects"]["resident"]
+    moved = {m["target"] for m in t["moves"] if m["placed"]}
+    assert all(res.memory[o] == prof().theta(o, "default")[0] for o in moved)    # believes it was put away
+    assert t["burden"]["M_h"] >= s["burden"]["M_h"]                               # unrecovered misplacement stays
+
+
+def test_cleanup_reaction_irrelevant_without_robot_and_paired_refuses_mixed_models():
+    for prog, var in (("cooking", "future_A"), ("cooking", "future_B"), ("reading", "pause_resume")):
+        s, t = run("H_AB", prog, var), run("H_AB", prog, var, cleanup_reaction="trust")
+        assert s["effort"] == t["effort"] and s["burden"] == t["burden"]           # Never: nothing goes missing
+    with pytest.raises(AssertionError):
+        paired(run("H_AA", "cooking", "future_B"),
+               run("H_AA", "cooking", "future_B", policy="OracleRelease", cleanup_reaction="trust"))

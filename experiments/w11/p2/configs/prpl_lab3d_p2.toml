@@ -57,3 +57,4 @@ symbolic_move_s = 60.0
 [observation]   # PrplLab3D slice observer is PRIVILEGED (no calibrated observation poses yet); coverage = everything
 human_zones = ["STAGING_SIDE", "COUNTER_FRONT"]
 object_placements = ["STAGING", "COUNTER_LEFT", "COUNTER_RIGHT"]
+slot_coverage = "declared"   # explicit: no calibrated PrplLab3D observation poses; never inherit the Shelf3D+ calibration

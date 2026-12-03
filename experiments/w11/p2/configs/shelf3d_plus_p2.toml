@@ -56,4 +56,7 @@ symbolic_move_s = 60.0                      # declared robot MOVE duration for t
 
 [observation]   # robot observation coverage (G1 T3 calibration, fixed poses [S2,6],[S2,1]); symbolic tier only
 human_zones = ["DESK", "SHELF_SIDE"]
-object_placements = ["WORKTOP", "L3", "L4"]   # L2 not covered (G1: not calibrated)
+object_placements = ["WORKTOP", "L3", "L4"]   # L2 not covered (G1: not calibrated); used only when slot_coverage = "declared"
+# Default T1 object coverage (Ruby decision P2 §6b, 2026-12-03): slot-level calibration from the embodied observer
+# (2 fixed poses, seg-px tau 50, resident away). "declared" = the placement list above (v1, superseded comparison).
+slot_coverage = "shelf3d_plus_p2_coverage.json"

@@ -29,12 +29,12 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--seed0", type=int, default=100)
-    ap.add_argument("--coverage", default="declared", choices=["declared", "calibrated"])
+    ap.add_argument("--coverage", default="calibrated", choices=["declared", "calibrated"])   # Ruby §6b 2026-12-03
     a = ap.parse_args()
-    import json as _j
     from hh2.history import SymbolicObserver
-    COV = _j.loads((HERE / "configs" / "shelf3d_plus_p2_coverage.json").read_text()) if a.coverage == "calibrated" else None
     b = SceneBinding.load()
+    COV = None if a.coverage == "calibrated" else "declared"          # None -> binding default (calibrated)
+    assert ("calibrated" in SymbolicObserver(b, COV).tier) == (a.coverage == "calibrated")
     cfg = load_households()
     seeds = list(range(a.seed0, a.seed0 + a.episodes))
     out = {"seeds": seeds, "tier": "T1-symbolic", "coverage": a.coverage, "households": {}}

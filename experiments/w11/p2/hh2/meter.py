@@ -91,6 +91,7 @@ def a4_analogue(rec: BurdenRecorder, b: dict, resident, moves: list[dict], T: fl
 def paired(never: dict, pol: dict) -> dict:
     """Delta E_H on one matched scenario (same intentions sha, same T) + burden difference; requires matching."""
     assert never["intentions_sha"] == pol["intentions_sha"] and never["T_s"] == pol["T_s"], "unmatched pair"
+    assert never.get("cleanup_reaction", "search") == pol.get("cleanup_reaction", "search"), "unmatched resident model"
     return {"dE_H_s": round(never["effort"]["C_H_s"] - pol["effort"]["C_H_s"], 3),
             "dM_h": round(never["burden"]["M_h"] - pol["burden"]["M_h"], 6),
             "completion_never": never["completion"], "completion_policy": pol["completion"]}

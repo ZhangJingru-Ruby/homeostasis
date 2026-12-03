@@ -1,7 +1,9 @@
 """W11 Phase II G4: bounded matched Effort / Burden comparison (symbolic tier T1) + TimeModel sensitivity.
 Engineering validation of the meter, NOT a policy-superiority experiment (D10). Dev seeds only (100-199).
 Paired: every policy run reuses the Never run's intentions (same sha, same T); Delta E_H = C_H(Never) - C_H(pi).
-  python experiments/w11/p2/run_meter.py --out <dir> --seeds 100 119
+  python experiments/w11/p2/run_meter.py --out <dir> --seeds 100 119 [--coverage calibrated|declared] [--reaction search|trust]
+Coverage default = the binding's calibrated slot coverage (Ruby §6b, 2026-12-03); "declared" reproduces v1 (G4).
+--reaction: the resident's declared reaction when self-cleanup finds the object missing (sensitivity, default search).
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ def sign(x, eps=1e-9):
     return "+" if x > eps else "-" if x < -eps else "0"
 
 
-def run_block(b, cfg, seeds, tm_over=None, pols=POLS, cov=None):
+def run_block(b, cfg, seeds, tm_over=None, pols=POLS, cov=None, reaction="search"):
     rows = []
     for h in HH:
         p = HouseholdProfile.from_config(cfg, h)
@@ -47,7 +49,7 @@ def run_block(b, cfg, seeds, tm_over=None, pols=POLS, cov=None):
             for pn in pols:
                 pol = POLICIES[pn](b.robot["destinations"], b.robot["default_where"], k=5)
                 r = run_episode(p, b, SymbolicWorld(b, p.objects), pol, HouseholdBelief(h), seed=s, intentions=it, tm=tm,
-                                observer=SymbolicObserver(b, cov))
+                                observer=SymbolicObserver(b, cov), cleanup_reaction=reaction)
                 r.pop("_objects")
                 res[pn] = r
             for pn in pols:
@@ -96,14 +98,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", type=int, nargs=2, default=[100, 119])
-    ap.add_argument("--coverage", default="declared", choices=["declared", "calibrated"])
+    ap.add_argument("--coverage", default="calibrated", choices=["declared", "calibrated"])
+    ap.add_argument("--reaction", default="search", choices=["search", "trust"])
     a = ap.parse_args()
-    import json as _j
-    from hh2.history import SymbolicObserver
-    COV = _j.loads((HERE / "configs" / "shelf3d_plus_p2_coverage.json").read_text()) if a.coverage == "calibrated" else None
     b, cfg = SceneBinding.load(), load_households()
+    COV = None if a.coverage == "calibrated" else "declared"          # None -> binding default (calibrated)
+    assert ("calibrated" in SymbolicObserver(b, COV).tier) == (a.coverage == "calibrated")
     seeds = list(range(a.seeds[0], a.seeds[1] + 1))
-    rows = run_block(b, cfg, seeds, cov=COV)
+    rows = run_block(b, cfg, seeds, cov=COV, reaction=a.reaction)
     res = {"tier": "T1-symbolic", "coverage": a.coverage, "seeds": seeds, "households": HH, "summary": summarize(rows),
            "by_household": {h: summarize([r for r in rows if r["household"] == h]) for h in HH},
            "by_program_variant": {}}
@@ -111,12 +113,14 @@ def main() -> None:
         res["by_program_variant"]["/".join(pv)] = summarize([r for r in rows if (r["program"], r["variant"]) == pv])
     sens = {}
     for name, over in TM_VARIANTS.items():
-        rr = run_block(b, cfg, seeds, over, pols=("Never", "WaitK"), cov=COV)
+        rr = run_block(b, cfg, seeds, over, pols=("Never", "WaitK"), cov=COV, reaction=a.reaction)
         sm = summarize(rr)
         sens[name] = {"Never_mean_C_H_s": sm["Never"]["mean_C_H_s"], "WaitK_mean_C_H_s": sm["WaitK"]["mean_C_H_s"],
                       "WaitK_mean_dE_H_s": sm["WaitK"]["mean_dE_H_s"], "WaitK_mean_dM_h": sm["WaitK"]["mean_dM_h"],
                       "WaitK_sign_pattern": sm["WaitK"]["sign_pattern_dE_dM"]}
     res["timemodel_sensitivity"] = sens
+    if a.reaction != "search":                                        # v1/v2 outputs carry no key (= search)
+        res["cleanup_reaction"] = a.reaction
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "meter_rows.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     (a.out / "meter_summary.json").write_text(json.dumps(res, indent=1))

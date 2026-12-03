@@ -26,7 +26,7 @@ from .resident import Resident, TimeModel
 
 def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: int = 0, observer=None,
                 intentions: dict | None = None, awareness: str = "unaware", tm: TimeModel | None = None,
-                out: Path | None = None, hooks: dict | None = None) -> dict:
+                out: Path | None = None, hooks: dict | None = None, cleanup_reaction: str = "search") -> dict:
     check_seed(seed)
     t_wall = time.time()
     hooks = hooks or {}
@@ -36,7 +36,8 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
     observer = observer or SymbolicObserver(binding)
     T, dt = profile.horizon_s, profile.robot_epoch_s
     world.setup({o: v for o, v in profile.reset.items() if o in world.objects}, t=0.0)
-    res = Resident(profile, it, world, binding, tm, awareness, rng=streams["resident_outcomes"])
+    res = Resident(profile, it, world, binding, tm, awareness, rng=streams["resident_outcomes"],
+                   cleanup_reaction=cleanup_reaction)
     world.set_resident_zone(res.zone, 0.0)
     rec = BurdenRecorder(profile, world, res)
     res.listeners = [rec.snap]
@@ -84,7 +85,8 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
         belief.end_episode(T)
     b = burden(rec, T)
     out_d = {"protocol": PROTOCOL, "household_id": profile.hid, "episode_id": int(episode_id), "seed": int(seed),
-             "policy": policy.name, "policy_tier": policy.tier, "awareness": awareness, "world_tier": world.tier,
+             "policy": policy.name, "policy_tier": policy.tier, "awareness": awareness,
+             "cleanup_reaction": cleanup_reaction, "world_tier": world.tier,
              "observer_tier": observer.tier, "T_s": T, "epoch_s": dt, "intentions_sha": it["sha"],
              "intentions": it,                                   # private: evaluator output only
              "time_model": tm.__dict__, "effort": effort(res.records, T), "burden": {k: v for k, v in b.items()

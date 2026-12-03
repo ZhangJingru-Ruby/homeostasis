@@ -1,7 +1,10 @@
 """Observer (symbolic tier), PublicHistory v2 and typed public events (components 8-9).
 
-SymbolicObserver (T1): coverage-gated truth, i.e. an object is reported at a placement iff that placement is in the
-declared robot coverage (G1 T3 calibration: WORKTOP, L3, L4; not L2); the resident's zone iff the zone is covered
+SymbolicObserver (T1): coverage-gated truth. Object coverage comes from the binding's [observation] slot_coverage
+(Ruby decision P2 §6b, 2026-12-03): a calibration file (default for Shelf3D+: slot-level coverage measured from the
+embodied observer, an object is reported iff its slot is covered) or "declared" (v1: reported iff its placement is in
+object_placements; Shelf3D+ WORKTOP, L3, L4, not L2). A binding must state one or the other (no silent default).
+The resident's zone is reported iff the zone is covered
 (DESK, SHELF_SIDE; not AWAY); an object held by a visible resident is reported WITH_RESIDENT. Identity = simulator
 identity (privileged correspondence, as the G1 visibility_filtered tier). Embodied tiers produce the same schema.
 
@@ -26,14 +29,29 @@ OBS_KEYS = {"t", "tag", "tier", "human", "objects"}
 class SymbolicObserver:
     tier = "T1-symbolic(coverage-gated truth; identity privileged)"
 
-    def __init__(self, binding, slot_coverage: dict | None = None) -> None:
+    def __init__(self, binding, slot_coverage: dict | str | None = None) -> None:
+        """slot_coverage: None -> the binding's [observation] slot_coverage; "declared" -> placement-level v1 coverage;
+        a file name (relative to configs/) or a loaded calibration dict -> slot-level calibrated coverage."""
         self.b = binding
         self.h_cov = set(binding.observation["human_zones"])
         self.o_cov = set(binding.observation["object_placements"])
         self.slot_cov = None
-        if slot_coverage is not None:      # v2: slot-level coverage calibrated from embodied renders
+        if slot_coverage is None:
+            slot_coverage = binding.observation.get("slot_coverage")
+            if slot_coverage is None:
+                raise ValueError("binding [observation] must state slot_coverage ('declared' or a calibration file)")
+        if isinstance(slot_coverage, str) and slot_coverage != "declared":
+            from .binding import CONFIG_DIR
+            slot_coverage = json.loads((CONFIG_DIR / slot_coverage).read_text())
+        if isinstance(slot_coverage, dict):  # v2: slot-level coverage calibrated from embodied renders
+            want = {f"{pl}:{s}" for pl, p in binding.placements.items() for s in p.slots}
+            if set(slot_coverage["slots"]) != want:
+                raise ValueError(f"coverage calibration does not match binding slots: "
+                                 f"{sorted(set(slot_coverage['slots']) ^ want)}")
             self.slot_cov = {k for k, v in slot_coverage["slots"].items() if v["covered"]}
             self.tier = "T1-symbolic(slot coverage calibrated from T2 renders; identity privileged)"
+        elif slot_coverage != "declared":
+            raise ValueError(f"unknown slot_coverage {slot_coverage!r}")
 
     def _visible(self, world, o: str, pl: str) -> bool:
         if self.slot_cov is None:

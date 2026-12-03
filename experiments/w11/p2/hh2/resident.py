@@ -68,8 +68,13 @@ class Action:
 
 class Resident:
     def __init__(self, profile, intentions: dict, world, binding, tm: TimeModel, awareness: str = "unaware",
-                 rng=None) -> None:
+                 rng=None, cleanup_reaction: str = "search") -> None:
         assert awareness in ("unaware", "witnessed", "informed")
+        # Declared reaction when self-cleanup finds the object missing at the remembered placement (sensitivity,
+        # Ruby go 2026-12-03): "search" (default, v1) = verification search (find); "trust" = assume it was put
+        # away, believe it is at the habitual placement theta[0], stop (no find now; a later acquire may search).
+        assert cleanup_reaction in ("search", "trust")
+        self.cleanup_reaction = cleanup_reaction
         self.rng = rng                         # resident-outcomes stream (endogenous draws, e.g. correction)
         self.p, self.it, self.w, self.b, self.tm = profile, intentions, world, binding, tm
         self.awareness = awareness
@@ -313,7 +318,8 @@ class Resident:
     def put_back(self, act: str, obj: str):
         """Habitual self-cleanup. Go to the remembered placement and look (tidy); if absent, search (find) without
         taking. Found at an acceptable placement -> nothing carried. Found where the resident left it -> carry to theta
-        (tidy). Found at a non-acceptable placement the resident did not choose -> carry to theta (recover)."""
+        (tidy). Found at a non-acceptable placement the resident did not choose -> carry to theta (recover).
+        cleanup_reaction "trust": absent at the remembered placement -> no search; memory := theta[0]."""
         ctx = self.context()
         tried, found_at, how = [], None, None
         rem = self.memory.get(obj)
@@ -323,6 +329,9 @@ class Resident:
             tried.append(rem)
             if o.get("present"):
                 found_at, how = rem, "nominal"
+            elif self.cleanup_reaction == "trust":
+                self.memory[obj] = self.p.theta(obj, ctx)[0]
+                return "assumed_put_away"
         while found_at is None:
             order = self.search_order(obj, exclude=tried)
             if not order:
