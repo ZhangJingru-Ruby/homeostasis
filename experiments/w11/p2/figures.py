@@ -25,7 +25,7 @@ plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 10, "axes.edgeco
                      "figure.facecolor": SURF, "axes.facecolor": SURF, "savefig.facecolor": SURF})
 
 
-def box(ax, x, y, w, h, text, fc, fs=9, bold=False, ls="-"):
+def box(ax, x, y, w, h, text, fc, fs=8.5, bold=False, ls="-"):
     ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.03", fc=fc, ec=INK2, lw=1,
                                 ls=ls))
     ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, color=INK,
@@ -57,21 +57,21 @@ def fig1(out, sha):
         ax.add_patch(FancyBboxPatch((x, 0.06), 0.235, 0.86, boxstyle="round,pad=0.005", fc=c, ec="none", alpha=0.35))
         ax.text(x + 0.118, 0.94, t, ha="center", fontsize=10, fontweight="bold", color=INK)
     H = [("HouseholdProfile\nΘ_h(o,c) sets · timing habit", 0.80), ("ActivityProgram\nReading · Interrupted Cooking", 0.66),
-         ("ResidentController\ncommitments · memory · reactions", 0.52), ("HumanExecutor\nprimitives · TimeModel records", 0.38),
+         ("ResidentController\ncommitments · memory", 0.52), ("HumanExecutor\nprimitives · TimeModel", 0.38),
          ("HumanEmbodiment\nproxy on declared route", 0.24)]
     for t, y in H:
         box(ax, 0.025, y, 0.205, 0.1, t, PROV["private"])
-    W = [("WorldPort\nSymbolic (T1) · Shelf3D+ (T2) · PrplLab3D", 0.66), ("SceneBinding (prior)\nzones · slots · routes · PREP footprint", 0.52),
-         ("Robot capability (prior)\nsources / destinations (G0, G1-A)", 0.38)]
+    W = [("WorldPort\nT1 symbolic · Shelf3D+ · PrplLab3D", 0.66), ("SceneBinding (prior)\nzones · slots · routes · PREP", 0.52),
+         ("Robot capability (prior)\nsources · destinations", 0.38)]
     for t, y in W:
         box(ax, 0.28, y, 0.205, 0.1, t, PROV["truth"] if "World" in t else PROV["prior"])
-    Rb = [("Observer\nvisibility_filtered | privileged | (sensor-grounded ref.)", 0.80), ("PublicHistory + typed events\nobserved · inferred · robot_self", 0.66),
-          ("HouseholdBelief (learner slot)\nreference accumulator · per-household", 0.52), ("HouseholdPolicy\nWAIT / MOVE(o, ℓ)", 0.38),
-          ("Planning + ManipulationExecutor\nprivileged planning; GDR; strict scoring", 0.24)]
+    Rb = [("Observer\nvis.-filtered | privileged", 0.80), ("PublicHistory + events\nobserved · inferred · robot_self", 0.66),
+          ("HouseholdBelief (learner slot)\nreference counts · per household", 0.52), ("HouseholdPolicy\nWAIT / MOVE(o, ℓ)", 0.38),
+          ("Planning + Manipulation\nprivileged plan · strict scoring", 0.24)]
     for t, y in Rb:
         box(ax, 0.535, y, 0.205, 0.1, t, PROV["public"] if "Planning" not in t else PROV["robot_self"])
-    M = [("A4 evaluator (frozen)\nlegacy tick schema, untouched", 0.80), ("EffortBurdenMeter (W07)\nC_H eq.1 · ΔE_H eq.2 · M_h eq.3-5", 0.66),
-         ("EpisodeSeries\nhousehold id · episode id · reset S0", 0.52), ("Renderer (W03 layout)\ntrace-driven; EVAL labels muted", 0.38),
+    M = [("A4 evaluator (frozen)\nlegacy schema, untouched", 0.80), ("EffortBurdenMeter (W07)\nC_H (1) · ΔE_H (2) · M_h (3-5)", 0.66),
+         ("EpisodeSeries\nhousehold id · episode id · S0", 0.52), ("Renderer (W03 layout)\ntrace-driven · EVAL muted", 0.38),
          ("INFORM / ASK (D6)\ninterface only", 0.24)]
     for t, y in M:
         box(ax, 0.79, y, 0.205, 0.1, t, PROV["eval"], ls=":" if "INFORM" in t else "-")
@@ -85,9 +85,10 @@ def fig1(out, sha):
     arrow(ax, (0.637, 0.66), (0.637, 0.62))
     arrow(ax, (0.637, 0.52), (0.637, 0.48))
     arrow(ax, (0.637, 0.38), (0.637, 0.34))
-    arrow(ax, (0.535, 0.28), (0.485, 0.68), text="MOVE (env.step)")
+    arrow(ax, (0.535, 0.29), (0.45, 0.66))
+    ax.text(0.47, 0.30, "MOVE\n(env.step)", fontsize=7.5, color=INK2)
     arrow(ax, (0.485, 0.70), (0.23, 0.56), ls="--", text="encountered state", rad=0.15)
-    arrow(ax, (0.485, 0.70), (0.79, 0.70), col="#9a9890", text="truth → evaluator only")
+    ax.text(0.8925, 0.905, "reads truth + private state; never read by the robot", ha="center", fontsize=7.5, color=INK2)
     ax.text(0.535, 0.13, "Dotted: future method (learner algorithm), INFORM/ASK actions, sensor-grounded object channel in the new loop.\n"
             "The policy and belief never read the household column (import + token tests).", fontsize=8, color=INK2)
     caption(fig, f"Source: experiments/w11/p2/hh2 @ {sha} · edges = data flow implemented in code · tiers labelled per run · "
@@ -176,29 +177,57 @@ def load_actions(d: Path):
 
 
 def fig4(out, ep_dir: Path, sha, pairs):
-    fig, axs = plt.subplots(len(pairs), 1, figsize=(12.5, 1.9 * len(pairs) + 0.9), sharex=True)
-    for ax, (label, tag) in zip(axs, pairs):
+    fig, axs = plt.subplots(len(pairs), 2, figsize=(14, 1.9 * len(pairs) + 1.0), gridspec_kw={"width_ratios": [1.5, 1.2]})
+    org = ("find", "retrieve", "clear", "recover", "tidy")
+    for row, (label, tag) in zip(axs, pairs):
         acts = load_actions(ep_dir / tag)
         s = json.loads((ep_dir / tag / "summary.json").read_text())
+        ax, az = row
         for r in acts:
-            ax.barh(0, r["t_end"] - r["t_start"], left=r["t_start"] / 60 * 60, height=0.55,
-                    color=CAT.get(r["category"], "#cccccc"), edgecolor=SURF, lw=0.5)
+            ax.barh(0, r["t_end"] - r["t_start"], left=r["t_start"], height=0.5, color=CAT.get(r["category"], "#ccc"),
+                    edgecolor="none")
+        ev = [r for r in acts if r["category"] in ("find", "retrieve", "clear", "recover")] or \
+            [r for r in acts if r["category"] == "tidy"]
         e = s["effort"]
-        txt = (f"C_H = {e['C_H_s']:.1f} s  (find {e['by_category_s'].get('find', 0):.1f} · retrieve "
-               f"{e['by_category_s'].get('retrieve', 0):.1f} · clear {e['by_category_s'].get('clear', 0):.1f} · recover "
-               f"{e['by_category_s'].get('recover', 0):.1f})   tidy {e['tidy_s_not_in_eq1']:.1f} s (not eq. 1)")
         ax.set_yticks([])
-        ax.set_title(f"{label}   —   {txt}", fontsize=9, loc="left")
+        ax.set_title(label, fontsize=9.5, loc="left")
+        ax.grid(axis="x", color=GRID, lw=0.6)
         for m in s["moves"]:
             ax.axvline(m["t"], color=INK, lw=1, ls="--")
-            ax.text(m["t"], 0.36, f" robot MOVE {m['target']}→{m['dest']}", fontsize=7.5, color=INK)
-        ax.grid(axis="x", color=GRID, lw=0.6)
-    axs[-1].set_xlabel("household time [s]  (resident primitives as executed; bar width = simulated duration)")
+            ax.text(m["t"] + 8, -0.42, f"robot MOVE {m['target']}→{m['dest']}", fontsize=7.5, color=INK)
+        ax.set_ylim(-0.5, 0.35)
+        if ev:
+            t0, t1 = min(r["t_start"] for r in ev) - 15, max(r["t_end"] for r in ev) + 15
+            ax.axvspan(t0, t1, color="#eb6834", alpha=0.12)
+            k = 0
+            for r in acts:
+                if r["t_end"] < t0 or r["t_start"] > t1:
+                    continue
+                az.barh(0, r["t_end"] - r["t_start"], left=r["t_start"], height=0.5, color=CAT.get(r["category"], "#ccc"),
+                        edgecolor=SURF, lw=1)
+                if r["prim"] not in ("use", "wait") and r["duration_s"] >= 2.5:
+                    az.text((max(r["t_start"], t0) + min(r["t_end"], t1)) / 2, 0.3 + 0.11 * (k % 3),
+                            f"{r['prim'].replace('_down', '').replace('navigate', 'walk')}{' ' + r['obj'] if r['obj'] else ''}",
+                            fontsize=6.5, ha="center", color=INK)
+                    k += 1
+            az.set_xlim(t0, t1)
+        else:
+            az.text(0.5, 0.5, "no organizational actions", transform=az.transAxes, ha="center", color=INK2, fontsize=9)
+        az.set_yticks([])
+        az.set_ylim(-0.4, 0.7)
+        az.set_title(f"C_H = {e['C_H_s']:.1f} s   (find {e['by_category_s'].get('find', 0):.1f} · retrieve "
+                     f"{e['by_category_s'].get('retrieve', 0):.1f} · clear {e['by_category_s'].get('clear', 0):.1f} · recover "
+                     f"{e['by_category_s'].get('recover', 0):.1f});  tidy {e['tidy_s_not_in_eq1']:.1f} s not in eq. 1",
+                     fontsize=8.3, loc="left")
+        az.grid(axis="x", color=GRID, lw=0.6)
+    axs[-1, 0].set_xlabel("household time [s] (whole episode; shaded = zoom window)")
+    axs[-1, 1].set_xlabel("zoom: eq. (1) actions ± 15 s (tidy if none) [s]")
     handles = [plt.Rectangle((0, 0), 1, 1, color=CAT[k]) for k in ("find", "retrieve", "clear", "recover", "tidy", "activity", "idle")]
     fig.legend(handles, ["find", "retrieve", "clear", "recover", "tidy (not eq.1)", "activity", "idle/away"], ncol=7,
-               loc="upper center", frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 1.0))
-    fig.suptitle("Fig. 4 — Human Effort C_H (W07 eq. 1) = sum of executed find/retrieve/clear/recover intervals "
-                 "(ACTUAL embodied Shelf3D+ traces)", fontsize=11, x=0.01, ha="left", y=1.05)
+               loc="upper center", frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 0.965))
+    fig.suptitle("Fig. 4 — Human Effort C_H (W07 eq. 1) = sum of executed, non-overlapping find/retrieve/clear/recover "
+                 "intervals (ACTUAL embodied Shelf3D+ traces)", fontsize=11, x=0.01, ha="left", y=0.995)
+    fig.tight_layout(rect=(0, 0.03, 1, 0.94))
     caption(fig, f"Episodes: {', '.join(t for _, t in pairs)} · app {sha} · durations = declared TimeModel (v_walk 1.0 m/s, "
                  "t_inspect 4 s, take/put 3 s), uncalibrated")
     fig.savefig(out / "fig4_effort_intervals.png", dpi=160, bbox_inches="tight")
