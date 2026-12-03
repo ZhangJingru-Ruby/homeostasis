@@ -238,3 +238,53 @@ def test_households_share_public_initial_state():
         r = run(h, "cooking", "future_A", policy="Never")
         obs0.append(r["_objects"]["history"].entries[0]["obs"]["objects"])
     assert all(o == obs0[0] for o in obs0)
+
+
+# ------------------------------------------------------------------ reference accumulator (synthetic public events)
+def _obs(t, desk, objs):
+    return {"t": t, "human": {"DESK": "detected" if desk else "not_detected_covered", "SHELF_SIDE": "not_detected_covered",
+                              "AWAY": "unobserved"}, "objects": objs}
+
+
+def test_when_accumulator_return_putback_censored():
+    b = HouseholdBelief("H_X")
+    b.begin_episode(0)
+    b.ingest([], _obs(0, True, {"book": "WORKTOP"}))
+    b.ingest([], _obs(60, False, {"book": "WORKTOP"}))          # resident leaves: interval opens at 60
+    b.ingest([], _obs(360, True, {"book": "WORKTOP"}))         # back after 300 s: pending
+    b.ingest([{"type": "held_inferred", "obj": "book"}], _obs(420, True, {"book": "WITH_RESIDENT"}))
+    assert b.when["book"]["returns"] == [300.0]
+    b.ingest([], _obs(480, False, {"book": "WORKTOP"}))         # opens again
+    b.ingest([{"type": "relocated", "obj": "book", "from": "WORKTOP", "to": "L3", "actor": "not_robot"}],
+             _obs(900, False, {"book": "L3"}))
+    assert b.when["book"]["put_back"] == 1 and b.where["book"]["L3"] == 1
+    b.ingest([], _obs(960, False, {"mug": "WORKTOP"}))
+    b.ingest([{"type": "robot_move", "obj": "mug", "completion": "abstract_success"}], _obs(1020, False, {"mug": "L4"}))
+    assert b.when["mug"]["censored_robot"] == 1
+    p, n = b.p_return(None, 100.0)
+    assert n == 2 and p == pytest.approx(0.5)
+    p, n = b.p_return(None, 400.0)
+    assert p == 0.0
+
+
+def test_robot_move_never_counts_as_where_evidence():
+    b = HouseholdBelief("H_X")
+    b.begin_episode(0)
+    b.ingest([], _obs(0, False, {"spice": "WORKTOP"}))
+    b.ingest([{"type": "relocated", "obj": "spice", "from": "WORKTOP", "to": "L4", "actor": "robot_self"}],
+             _obs(60, False, {"spice": "L4"}))
+    assert sum(b.where["spice"].values()) == 0
+
+
+def test_binding_roles_default_and_prpl():
+    assert B.roles["workspace"] == "WORKTOP" and B.roles["workspace_zone"] == "DESK"
+    bp = SceneBinding.load("prpl_lab3d_p2")
+    assert bp.roles["workspace"] == "STAGING" and set(bp.robot["destinations"]) == {"COUNTER_LEFT", "COUNTER_RIGHT"}
+    pp = HouseholdProfile.from_config(load_households("households_prpl_p2"), "H_AB")
+    it = draw_intentions(pp, rng_streams("H_AB", 100)["intentions"], program="cooking",
+                         forced={"params": {"variant": "future_B"}})
+    r = run_episode(pp, bp, SymbolicWorld(bp, pp.objects),
+                    POLICIES["Never"](bp.robot["destinations"], bp.robot["default_where"], workspace="STAGING",
+                                      workspace_zone="STAGING_SIDE"),
+                    HouseholdBelief("H_AB", "STAGING", "STAGING_SIDE"), seed=100, intentions=it)
+    assert list(r["completion"].values())[0]["status"] == "completed" and r["effort"]["by_category_s"].get("clear", 0) > 0
