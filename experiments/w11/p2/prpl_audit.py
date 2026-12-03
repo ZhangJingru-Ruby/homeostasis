@@ -169,13 +169,18 @@ def region_models(env, n_cubes: int):
                "HandEmpty": HandEmpty, "RelationalAbstractGoal": RelationalAbstractGoal, "GroundAtom": GroundAtom}
 
 
-def with_goal(models, P, target: str, goal: str):
+def with_goal(models, P, target: str, goal: str, keep: dict | None = None):
+    """keep {cube: region}: repair R2 (application-side) — frame conditions so the planner may not leave a non-target
+    object anywhere else (the upstream goal constrains only the target)."""
     GA, RAG = P["GroundAtom"], P["RelationalAbstractGoal"]
+    region_pred = {"FLOOR": "OnGround", "COUNTER_LEFT": "OnLeft", "COUNTER_RIGHT": "OnRight"}
 
     def goal_deriver(x):
         robot, cube = x.get_object_from_name("robot"), x.get_object_from_name(target)
         lab = x.get_object_from_name("prpl_lab")
         atoms = {GA(P["HandEmpty"], [robot])}
+        for other, reg in (keep or {}).items():
+            atoms.add(GA(P[region_pred[reg]], [x.get_object_from_name(other)]))
         if goal == "COUNTER":
             atoms.add(GA(P["OnFixture"], [cube, lab]))
         elif goal == "COUNTER_LEFT":
@@ -219,10 +224,11 @@ def setup_xyz(inner, region: str, slot: float) -> list[float] | None:
     return None  # FLOOR: keep the env's sampled floor pose
 
 
-def attempt(tr: str, seed: int, out: Path, frames: bool = False) -> dict:
+def attempt(tr: str, seed: int, out: Path, frames: bool = False, keep_others: bool = False) -> dict:
     from kinder_bilevel_planning.agent import AgentFailure, BilevelPlanningAgent
     src, goal, other, fam = SPEC[tr]
     rec = {"transition": tr, "seed": seed, "source": src, "destination": goal, "other_cube": other, "models": fam,
+           "repair_R2_keep_others": keep_others,
            "provenance": "privileged planning (true obs vector); evaluator reads sim truth"}
     env = make_env(2)
     t_all = time.time()
@@ -241,7 +247,7 @@ def attempt(tr: str, seed: int, out: Path, frames: bool = False) -> dict:
             models = upstream_targeted(env, "cube0")
         else:
             m, P = region_models(env, 2)
-            models = with_goal(m, P, "cube0", goal)
+            models = with_goal(m, P, "cube0", goal, keep={"cube1": rec["setup"]["cube1"]} if keep_others else None)
         x0 = models.observation_to_state(obs)
         g = models.goal_deriver(x0)
         rec["goal_atoms"] = sorted(str(a) for a in g.atoms)
@@ -315,12 +321,13 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, nargs="+", default=[100, 101, 102])
     ap.add_argument("--transitions", nargs="+", default=list(TRANSITIONS))
     ap.add_argument("--frames", action="store_true")
+    ap.add_argument("--keep-others", action="store_true", help="repair R2: frame conditions for non-target objects")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     rows = []
     for tr in a.transitions:
         for s in a.seeds:
-            r = attempt(tr, s, a.out, frames=a.frames and s == a.seeds[0])
+            r = attempt(tr, s, a.out, frames=a.frames and s == a.seeds[0], keep_others=a.keep_others)
             rows.append(r)
             print(json.dumps({k: r.get(k) for k in ("transition", "seed", "plan_found", "plan_length", "loop_exit",
                                                     "final_region", "selective", "reverted_steps", "full_move_strict",
