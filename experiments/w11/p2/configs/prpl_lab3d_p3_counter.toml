@@ -1,0 +1,51 @@
+# W11 Phase III SceneBinding for PrplLab3D (KinDER PrplLab3D-o2): the resident's workspace is the ACTUAL COUNTERTOP.
+# DECLARED priors (counter frame from upstream constants: lab (-1.0, 2.0) -> counter centre (0.3, 1.6), top z = 0.8276).
+# Robot capability = P3 WP1 matrix (experiments/P3/WP1): COUNTER_LEFT -> COUNTER_RIGHT strict 30/30 positive cases with
+# the application-side CounterPick skill, source x offsets 0.12-0.28 m left of the counter centre (x = 0.02-0.18).
+# Placement vocabulary: COUNTER_LEFT = prep counter next to the sink (resident workspace); COUNTER_RIGHT = side counter
+# (storage spot; cabinets are not supported: no open/close skills). Resident stands at COUNTER_FRONT for both.
+version = "prpl_lab3d_p3_counter_v1"
+env = "kinder/PrplLab3D-o2-v0"
+object_half_extents = [0.05, 0.025, 0.025]
+
+[roles]
+workspace = "COUNTER_LEFT"
+workspace_zone = "COUNTER_FRONT"
+away_zone = "AWAY"
+prep_region = "COUNTER_PREP"
+
+[zones]
+COUNTER_FRONT = [0.15, 1.02, 1.5707963267948966]
+AWAY = [2.6, -2.6, 0.0]
+
+[routes]
+"COUNTER_FRONT|AWAY" = [[0.15, 1.02], [1.4, 0.4], [2.6, -2.6]]
+
+[placements.COUNTER_LEFT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [-0.05, 0.30, 1.40, 1.80]
+z_top = 0.8276
+slots = { park = [0.03, 1.60], prep = [0.16, 1.60], side = [0.26, 1.60] }
+
+[placements.COUNTER_RIGHT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [0.30, 0.65, 1.40, 1.80]
+z_top = 0.8276
+slots = { a = [0.55, 1.60], b = [0.41, 1.60] }
+
+[clear_regions.COUNTER_PREP]
+placement = "COUNTER_LEFT"
+rect = [0.10, 0.22, 1.50, 1.70]
+
+[robot]
+sources = ["COUNTER_LEFT"]
+destinations = ["COUNTER_RIGHT"]
+default_where = "COUNTER_RIGHT"
+symbolic_move_s = 60.0
+
+[observation]   # PRIVILEGED observer in this slice (no calibrated PrplLab3D observation poses); coverage = everything
+human_zones = ["COUNTER_FRONT"]
+object_placements = ["COUNTER_LEFT", "COUNTER_RIGHT"]
+slot_coverage = "declared"

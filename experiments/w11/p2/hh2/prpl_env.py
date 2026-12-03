@@ -108,7 +108,7 @@ class PrplWorld(WorldPort):
             return rep
         before = {o: self.pose(o)[:3] for o in self.objects}
         t0 = time.time()
-        m, P = pa.region_models(self.env, len(self.objects))
+        m, P = self._models()
         models = pa.with_goal(m, P, self.cube_of[obj], dest)
         agent = BilevelPlanningAgent(models, seed=self.seed, **pa.AGENT_KWARGS)
         self.obs = pa.obs_now(self.env)
@@ -160,8 +160,47 @@ class PrplWorld(WorldPort):
         self.moves_full.append(rep)
         return rep
 
+    def _models(self):
+        """Planning models for a MOVE (p2-v1: G1-A region models, floor -> counter only)."""
+        return self.pa.region_models(self.env, len(self.objects))
+
     def close(self) -> None:
         self.env.close()
+
+
+class PrplCounterWorld(PrplWorld):
+    """W11 Phase III WP1: PrplLab3D with countertop-sourced MOVEs (application-side CounterPick skill,
+    experiments/w11/p3/counter_skill.py; verified strict 30/30 in the WP1 matrix at the binding's source offsets).
+    Same WorldPort; non-target displacement is the MAXIMUM over the whole MOVE trajectory (strict contract)."""
+    tier = "T2-prpl-counter(KinDER PrplLab3D-o2; planning privileged; counter->counter via CounterPick)"
+
+    def _models(self):
+        p3 = str(HERE.parents[1] / "p3")
+        if p3 not in sys.path:
+            sys.path.insert(0, p3)
+        from counter_skill import counter_models
+        return counter_models(self.env, len(self.objects))
+
+    def robot_move(self, obj: str, dest: str, t: float, frame=None) -> dict:
+        others = [o for o in self.objects if o != obj]
+        p0 = {o: self.pose(o)[:3] for o in others}
+        maxd = {o: 0.0 for o in others}
+        orig = self.env.step
+
+        def step(a):
+            out = orig(a)
+            for o in others:
+                maxd[o] = max(maxd[o], 1000 * float(np.linalg.norm(np.subtract(self.pose(o)[:3], p0[o]))))
+            return out
+        self.env.step = step
+        try:
+            rep = super().robot_move(obj, dest, t, frame=frame)
+        finally:
+            self.env.step = orig
+        if "full_move_strict" in rep:
+            rep["max_nontarget_disp_mm"] = {o: round(v, 2) for o, v in maxd.items()}
+            rep["full_move_strict"] = bool(rep["full_move_strict"] and all(v < 5.0 for v in maxd.values()))
+        return rep
 
 
 class PrplPrivilegedObserver(SymbolicObserver):

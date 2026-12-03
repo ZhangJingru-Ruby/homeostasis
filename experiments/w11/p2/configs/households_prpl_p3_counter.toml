@@ -1,0 +1,74 @@
+# W11 Phase III household profiles for the PrplLab3D COUNTERTOP binding (prpl_lab3d_p3_counter). Copy of
+# households_prpl_p2 (timing blocks identical); only the reset arrangement and the placement vocabulary differ.
+# PRIVATE: resident + evaluator only; never read by the robot.
+# Design: 2 timing habits x 2 placement preferences = 4 households, independently varied (G3.1).
+# All households start every episode from the SAME public reset arrangement S0 (models a shared third-party reset),
+# so the initial observation does not reveal the household (no init-convention leak, cf. E0 H4 init swap).
+# Durations are declared simulated parameters (uncalibrated), drawn per episode from the intentions RNG stream.
+version = "households_prpl_p3_counter_v1"
+objects = ["spice", "bowl"]
+object_labels = { book = "book (cube proxy)", mug = "mug (cube proxy)", spice = "spice jar (cube proxy)", bowl = "bowl (cube proxy)" }
+horizon_s = 4800          # 80 min comparison horizon, identical for every policy (matched)
+robot_epoch_s = 60        # robot decision epoch (household seconds)
+start_zone = "AWAY"
+
+[reset]   # S0 (identical for all households; acceptable to all): both stored on the side counter
+spice = ["COUNTER_RIGHT", "a"]
+bowl = ["COUNTER_RIGHT", "b"]
+
+[time_model]   # simulated human action time; constants are declared assumptions, NOT calibrated to real humans
+v_walk_mps = 1.0
+t_inspect_s = 4.0      # look at one placement for one object
+t_take_s = 3.0
+t_put_s = 3.0
+source = "declared simulated assumptions (p2-v1); no published calibration used"
+
+[timing.A]   # short breaks, usually resumes; cooking usually needs the spice again
+onset_min = [1, 6]
+read_min = [6, 14]
+interrupt_prob = 0.8   # reading interrupted (pause or mug) instead of finished in one go
+mug_prob = 0.4         # interruption = leave to fetch the mug (then resume)
+pause_min = [3, 8]
+resume_prob = 0.9
+cook1_min = [4, 8]
+cook_away_min = [3, 8]
+future_A_prob = 0.7    # A: resident returns and needs the spice again; B: next step needs the PREP region clear
+cook2_min = [4, 8]
+cleanup_prob = 0.9
+cleanup_delay_min = [2, 6]
+repertoire = { cooking = 1.0 }
+
+[timing.B]   # long breaks, often abandons reading; cooking usually moves on to a step needing clear space
+onset_min = [1, 6]
+read_min = [6, 14]
+interrupt_prob = 0.8
+mug_prob = 0.4
+pause_min = [12, 25]
+resume_prob = 0.4
+cook1_min = [4, 8]
+cook_away_min = [12, 25]
+future_A_prob = 0.3
+cook2_min = [4, 8]
+cleanup_prob = 0.5
+cleanup_delay_min = [5, 15]
+repertoire = { cooking = 1.0 }
+
+# Countertop vocabulary: COUNTER_LEFT = prep counter (workspace), COUNTER_RIGHT = side counter (storage spot).
+# A: everything goes back to the side counter; B: the bowl may stay on the prep counter, the spice goes to the side.
+[placement.A]
+clear_to = "aside"
+correct_prob = 0.8
+theta.spice = { default = ["COUNTER_RIGHT"] }
+theta.bowl = { default = ["COUNTER_RIGHT"] }
+
+[placement.B]
+clear_to = "theta"
+correct_prob = 0.8
+theta.spice = { default = ["COUNTER_RIGHT"] }
+theta.bowl = { default = ["COUNTER_RIGHT", "COUNTER_LEFT"] }
+
+[households]
+H_AA = { timing = "A", placement = "A" }
+H_AB = { timing = "A", placement = "B" }
+H_BA = { timing = "B", placement = "A" }
+H_BB = { timing = "B", placement = "B" }
