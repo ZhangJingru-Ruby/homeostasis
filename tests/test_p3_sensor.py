@@ -25,6 +25,11 @@ PROF = HouseholdProfile.from_config(load_households(), "H_AA")
 
 @pytest.fixture(scope="module")
 def ws():
+    # ShelfWorld applies the G0 P1 runtime patch to the upstream place controller (process-wide); restore it at
+    # teardown so later tests in the same process (W09 D1 patch idempotence) see the original method.
+    from kinder_models.kinematic3d.shelf3d import parameterized_skills as m
+    cls = m.GroundPlaceController
+    saved = {k: cls.__dict__[k] for k in ("step", "_g0_patch", "_g0_place_board") if k in cls.__dict__}
     w = ShelfSensorWorld(B, PROF.objects, 100)
     s0 = {o: v for o, v in PROF.reset.items() if o in w.objects}
     w.setup(s0, t=0.0)
@@ -34,6 +39,11 @@ def ws():
     s.observe(0, w, "AWAY")
     yield w, s
     w.close()
+    for k in ("step", "_g0_patch", "_g0_place_board"):
+        if k in saved:
+            setattr(cls, k, saved[k])
+        elif k in cls.__dict__:
+            delattr(cls, k)
 
 
 def put(w, o, pl, slot):
