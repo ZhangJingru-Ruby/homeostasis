@@ -26,13 +26,16 @@ from hh2.world import SymbolicWorld  # noqa: E402
 
 HH = ("H_AA", "H_AB", "H_BA", "H_BB")
 POLS = ("Never", "Immediate", "WaitK", "OracleRelease")
+ALL_POLS = POLS + ("OracleRelease-capable",)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", type=int, nargs=2, default=[100, 119])
+    ap.add_argument("--policies", nargs="+", default=list(POLS), choices=list(ALL_POLS))
     a = ap.parse_args()
+    pols = tuple(a.policies)
     b, cfg = SceneBinding.load(), load_households()
     seeds = list(range(a.seeds[0], a.seeds[1] + 1))
     off, placed = defaultdict(list), Counter()
@@ -41,7 +44,7 @@ def main() -> None:
         for s in seeds:
             it = draw_intentions(p, rng_streams(h, s)["intentions"])
             for rx in ("search", "trust"):
-                for pn in POLS:
+                for pn in pols:
                     pol = POLICIES[pn](b.robot["destinations"], b.robot["default_where"], k=5)
                     r = run_episode(p, b, SymbolicWorld(b, p.objects), pol, HouseholdBelief(h), seed=s, intentions=it,
                                     cleanup_reaction=rx)
@@ -54,10 +57,10 @@ def main() -> None:
     objs = sorted({k[2] for k in off})
     res = {"tier": "T1-symbolic", "coverage": "calibrated (binding default)", "seeds": seeds, "households": HH,
            "robot_destinations": b.robot["destinations"],
-           "mean_off_theta_released_s": {rx: {pn: {o: round(st.mean(off[(rx, pn, o)]), 1) for o in objs} for pn in POLS}
+           "mean_off_theta_released_s": {rx: {pn: {o: round(st.mean(off[(rx, pn, o)]), 1) for o in objs} for pn in pols}
                                          for rx in ("search", "trust")},
            "robot_placements": {rx: {pn: {f"{o}:{ok}": n for (r_, p_, o, ok), n in sorted(placed.items())
-                                          if r_ == rx and p_ == pn} for pn in POLS} for rx in ("search", "trust")}}
+                                          if r_ == rx and p_ == pn} for pn in pols} for rx in ("search", "trust")}}
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "decomposition.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))

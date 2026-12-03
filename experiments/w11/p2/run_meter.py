@@ -28,7 +28,8 @@ from hh2.world import SymbolicWorld  # noqa: E402
 from hh2.history import SymbolicObserver  # noqa: E402
 
 HH = ("H_AA", "H_AB", "H_BA", "H_BB")
-POLS = ("Never", "Immediate", "WaitK", "OracleRelease")
+POLS = ("Never", "Immediate", "WaitK", "OracleRelease")                      # default set (G4, G4_v2)
+ALL_POLS = POLS + ("OracleRelease-capable",)                                 # --policies may add the capable oracle
 TM_VARIANTS = {"base": {}, "v_walk=0.7": {"v_walk_mps": 0.7}, "v_walk=1.4": {"v_walk_mps": 1.4},
                "t_inspect=2": {"t_inspect_s": 2.0}, "t_inspect=8": {"t_inspect_s": 8.0},
                "handling=5": {"t_take_s": 5.0, "t_put_s": 5.0}}
@@ -70,7 +71,7 @@ def run_block(b, cfg, seeds, tm_over=None, pols=POLS, cov=None, reaction="search
 
 def summarize(rows):
     out = {}
-    for pn in POLS:
+    for pn in ALL_POLS:
         R = [r for r in rows if r["policy"] == pn]
         if not R:
             continue
@@ -100,12 +101,14 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, nargs=2, default=[100, 119])
     ap.add_argument("--coverage", default="calibrated", choices=["declared", "calibrated"])
     ap.add_argument("--reaction", default="search", choices=["search", "trust"])
+    ap.add_argument("--policies", nargs="+", default=list(POLS), choices=list(ALL_POLS))
     a = ap.parse_args()
+    assert a.policies[0] == "Never", "Never first (pairing reference)"
     b, cfg = SceneBinding.load(), load_households()
     COV = None if a.coverage == "calibrated" else "declared"          # None -> binding default (calibrated)
     assert ("calibrated" in SymbolicObserver(b, COV).tier) == (a.coverage == "calibrated")
     seeds = list(range(a.seeds[0], a.seeds[1] + 1))
-    rows = run_block(b, cfg, seeds, cov=COV, reaction=a.reaction)
+    rows = run_block(b, cfg, seeds, cov=COV, reaction=a.reaction, pols=tuple(a.policies))
     res = {"tier": "T1-symbolic", "coverage": a.coverage, "seeds": seeds, "households": HH, "summary": summarize(rows),
            "by_household": {h: summarize([r for r in rows if r["household"] == h]) for h in HH},
            "by_program_variant": {}}
@@ -121,6 +124,8 @@ def main() -> None:
     res["timemodel_sensitivity"] = sens
     if a.reaction != "search":                                        # v1/v2 outputs carry no key (= search)
         res["cleanup_reaction"] = a.reaction
+    if tuple(a.policies) != POLS:
+        res["policies"] = a.policies
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "meter_rows.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     (a.out / "meter_summary.json").write_text(json.dumps(res, indent=1))

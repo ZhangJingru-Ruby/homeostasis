@@ -154,6 +154,22 @@ class OracleRelease(Policy):
         return {"action": "WAIT", "why": "privileged: nothing released"}
 
 
+class OracleReleaseCapable(OracleRelease):
+    """PRIVILEGED DIAGNOSTIC, capability-aware (Ruby go 2026-12-03): OracleRelease restricted to MOVEs the robot can
+    complete acceptably -- a released object is moved only if one of the robot's destinations is acceptable for it;
+    otherwise the oracle leaves it (e.g. bowl: theta {L2}, robot destinations {L4, L3}). Separates WHEN-correct
+    interventions from capability-infeasible ones; OracleRelease itself is unchanged (frozen G4 rows)."""
+    name = "OracleRelease-capable"
+
+    def act(self, history, belief=None) -> dict:
+        for o in self.candidates(history.entries[-1]):
+            if self.resident.g(o):
+                acc = [d for d in self.dest if self.profile.acceptable(o, d)]
+                if acc:
+                    return self._move(o, acc[0], "privileged: released, acceptable destination", history)
+        return {"action": "WAIT", "why": "privileged: nothing released with an acceptable robot destination"}
+
+
 class ProbeMove(Policy):
     """DESIGN PROBE, not a contender (tier `probe`): the experimenter names ONE object; the robot MOVEs it to the
     default WHERE once it is seen on the workspace and the resident has been absent from the workspace zone for k
@@ -171,4 +187,5 @@ class ProbeMove(Policy):
                           history)
 
 
-POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, BeliefRefObserveFirst, OracleRelease, ProbeMove)}
+POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, BeliefRefObserveFirst, OracleRelease,
+                                 OracleReleaseCapable, ProbeMove)}

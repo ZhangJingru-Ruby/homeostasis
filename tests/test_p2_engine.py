@@ -341,3 +341,13 @@ def test_cleanup_reaction_irrelevant_without_robot_and_paired_refuses_mixed_mode
     with pytest.raises(AssertionError):
         paired(run("H_AA", "cooking", "future_B"),
                run("H_AA", "cooking", "future_B", policy="OracleRelease", cleanup_reaction="trust"))
+
+
+def test_capable_oracle_moves_only_to_acceptable_destinations():
+    for h in ("H_AA", "H_AB", "H_BB"):
+        for var in ("future_A", "future_B"):
+            r = run(h, "cooking", var, policy="OracleRelease-capable")
+            p = prof(h)
+            assert all(p.acceptable(m["target"], m["dest"]) for m in r["moves"] if m["placed"])
+            assert "bowl" not in {m["target"] for m in r["moves"]}            # bowl: no acceptable robot destination
+    assert "bowl" in {m["target"] for m in run("H_AA", "cooking", "future_B", policy="OracleRelease")["moves"]}
