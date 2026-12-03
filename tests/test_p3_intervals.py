@@ -226,3 +226,11 @@ def test_post_move_observation_is_versioned_mode():
     assert not b["history_problems"]
     rc = [r for r in b["intervals"]["records"] if r["kind"] == "robot_censored"]
     assert rc and all(r["t_observed_away"] == r["t_resolved"] for r in rc)   # MOVE seen away at the MOVE time
+
+
+# L5 (found by the G3_v2 replay): a pick-up observed in the SAME observation as the resident's arrival
+def test_return_at_arrival_observation():
+    led, ref, _ = feed([(O(0, 1, book=W), None), (O(60, 0, book=W), None), (O(600, 1, book="WITH_RESIDENT"), None)])
+    (r,) = only(led, "book")
+    assert r["kind"] == "observed_return" and r["elapsed_s"] == 540
+    assert ref.when["book"]["returns"] == [] and ref.when["book"]["no_return_by_end"] == 1   # L5: return -> negative
