@@ -36,9 +36,12 @@ CAT_COL = {"find": R.EFFORT, "retrieve": (255, 160, 120), "clear": (255, 200, 90
 
 
 class Demo:
-    def __init__(self, world, binding, profile, it, policy_name, render=True) -> None:
+    def __init__(self, world, binding, profile, it, policy_name, render=True, cams=None, prov=None) -> None:
         self.w, self.b, self.p, self.it, self.pol = world, binding, profile, it, policy_name
         self.render = render
+        self.cams = cams or (R.OVERVIEW_SHELF3D, R.CLOSEUPS_SHELF3D)
+        self.prov = prov or ["decision: visibility_filtered (seg px; sim identity)",
+                             "planning: privileged · resident proxy non-colliding"]
         self.frames, self.holds, self.n_seen = [], [], 0
         self.last_obs, self.last_dec, self.moving, self.move_k = None, None, None, 0
         self.res = self.rec = None
@@ -87,9 +90,9 @@ class Demo:
             yaw = math.atan2(y2 - y, x2 - x) - math.pi / 2
             self.w.place_proxy_xy(x, y, yaw)
             if held:
-                d = math.hypot(x, y) or 1
-                self.w._write("resident_executor", {o: [x - 0.35 * x / d + 0.12 * i, y - 0.35 * y / d, 1.0, 0, 0, 0, 1]
-                                                    for i, o in enumerate(sorted(held))}, r["t_start"])
+                h = math.atan2(y2 - y, x2 - x)
+                self.w._write("resident_executor", {o: [x + 0.3 * math.cos(h) + 0.12 * i, y + 0.3 * math.sin(h), 1.0,
+                                                        0, 0, 0, 1] for i, o in enumerate(sorted(held))}, r["t_start"])
             self.snap(r["t_start"] + f * r["duration_s"], hold=1, note=f"walking {zf} -> {zt} ({r['category']})",
                       rec=r, restore=False)
         self.w.set_resident_zone(zt)
@@ -149,8 +152,7 @@ class Demo:
                      (f"ROBOT  ({self.pol}; own observation + decision)",
                       [rline, (f"why: {(dec or {}).get('why', '')}"[:52], R.MUTED),
                        (f"sees: {seen}"[:52], R.MUTED), (f"human seen at: {', '.join(hz) or 'nowhere'}", R.MUTED)]),
-                     ("PROVENANCE", [("decision: visibility_filtered (seg px; sim identity)", R.MUTED),
-                                     ("planning: privileged · resident proxy non-colliding", R.MUTED)]),
+                     ("PROVENANCE", [(x, R.MUTED) for x in self.prov]),
                      ("HUMAN OUTCOMES (W07 meter, EVAL, simulated s)",
                       [f"C_H {c_h:5.1f} s  (find {eff.get('find', 0):.0f} · retr {eff.get('retrieve', 0):.0f}"
                        f" · clear {eff.get('clear', 0):.0f} · recov {eff.get('recover', 0):.0f})",
@@ -176,32 +178,49 @@ class Demo:
                        ("robot MOVE", [(m[0] - 20, m[0] + 20, R.ROBOT, "") for m in moves])],
               "markers": moves,
               "legend": "effort: red find · orange retrieve · yellow clear · pink recover · grey tidy (not eq.1)"}
-        scene = R.scene_with_insets(self.w.cid)
+        scene = R.scene_with_insets(self.w.cid, *self.cams)
         self.frames.append(R.compose(scene, panel, tl))
         self.holds.append(hold)
 
 
-def run_one(household, program, variant, policy, seed, out: Path, render=True, awareness="unaware", forced=None):
-    b = SceneBinding.load()
-    p = HouseholdProfile.from_config(load_households(), household)
+def run_one(household, program, variant, policy, seed, out: Path, render=True, awareness="unaware", forced=None,
+            env="shelf3d"):
+    if env == "prpl":
+        from hh2.prpl_env import CLOSEUPS_PRPL, OVERVIEW_PRPL, PrplPrivilegedObserver, PrplWorld
+        b = SceneBinding.load("prpl_lab3d_p2")
+        p = HouseholdProfile.from_config(load_households("households_prpl_p2"), household)
+    else:
+        b = SceneBinding.load()
+        p = HouseholdProfile.from_config(load_households(), household)
     fz = {"params": {"variant": variant, **(forced or {})}}
     it = draw_intentions(p, rng_streams(household, seed)["intentions"], program=program, forced=fz)
     t0 = time.time()
-    w = ShelfWorld(b, p.objects, seed)
-    demo = Demo(w, b, p, it, policy, render=render)
-    obs = EmbodiedObserver(w)
-    pol = POLICIES[policy](b.robot["destinations"], b.robot["default_where"], k=2 if policy == "ProbeMove" else 5)
-    tag = f"{household}_{program}-{variant}_{policy}_s{seed}" + ("" if awareness == "unaware" else f"_{awareness}")
-    r = run_episode(p, b, w, pol, HouseholdBelief(household), seed=seed, observer=obs, intentions=it,
-                    awareness=awareness, out=out / tag,
+    if env == "prpl":
+        w = PrplWorld(b, p.objects, seed)
+        obs = PrplPrivilegedObserver(b)
+        demo = Demo(w, b, p, it, policy, render=render, cams=(OVERVIEW_PRPL, CLOSEUPS_PRPL),
+                    prov=["observation: PRIVILEGED (sim truth; no PrplLab3D poses)",
+                          "planning: privileged · floor->counter only (G1-A)"])
+    else:
+        w = ShelfWorld(b, p.objects, seed)
+        obs = EmbodiedObserver(w)
+        demo = Demo(w, b, p, it, policy, render=render)
+    pol = POLICIES[policy](b.robot["destinations"], b.robot["default_where"], k=2 if policy == "ProbeMove" else 5,
+                           workspace=b.roles["workspace"], workspace_zone=b.roles["workspace_zone"])
+    tag = f"{'PRPL_' if env == 'prpl' else ''}{household}_{program}-{variant}_{policy}_s{seed}" + \
+        ("" if awareness == "unaware" else f"_{awareness}")
+    r = run_episode(p, b, w, pol, HouseholdBelief(household, b.roles["workspace"], b.roles["workspace_zone"]),
+                    seed=seed, observer=obs, intentions=it, awareness=awareness, out=out / tag,
                     hooks={"created": demo.created, "decision": demo.decision, "after_move": demo.after_move,
                            "move_frame": demo.move_frame})
     r.pop("_objects")
     r["guard"] = w.guard.summary()
-    r["observer_diag"] = {"n": len(obs.diag), "unreached": sum(len(d["unreached"]) for d in obs.diag),
-                          "obs_wall_s_mean": round(sum(d["wall_s"] for d in obs.diag) / max(1, len(obs.diag)), 3)}
+    if hasattr(obs, "diag"):
+        r["observer_diag"] = {"n": len(obs.diag), "unreached": sum(len(d["unreached"]) for d in obs.diag),
+                              "obs_wall_s_mean": round(sum(d["wall_s"] for d in obs.diag) / max(1, len(obs.diag)), 3)}
     r["move_eval"] = [{k: m.get(k) for k in ("target", "dest", "completion", "placement_success", "full_move_strict",
-                                             "outcome", "plan_length")} for m in w.moves_full]
+                                             "outcome", "plan_length", "reverted_steps", "grasped_sequence",
+                                             "nontarget_displacement_mm")} for m in w.moves_full]
     r["cube_map"] = w.cube_of
     r["episode_wall_s"] = round(time.time() - t0, 1)
     if demo.frames:
@@ -228,9 +247,11 @@ def main() -> None:
     ap.add_argument("--awareness", default="unaware")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--no-render", action="store_true")
+    ap.add_argument("--env", default="shelf3d", choices=["shelf3d", "prpl"])
     a = ap.parse_args()
     for pn in a.policies:
-        _, row = run_one(a.household, a.program, a.variant, pn, a.seed, a.out, not a.no_render, a.awareness)
+        _, row = run_one(a.household, a.program, a.variant, pn, a.seed, a.out, not a.no_render, a.awareness,
+                         env=a.env)
         print(json.dumps(row, default=str), flush=True)
 
 

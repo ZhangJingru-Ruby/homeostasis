@@ -1,0 +1,59 @@
+# W11 Phase II SceneBinding for PrplLab3D (KinDER PrplLab3D-o2; protocol p2-v1). DECLARED priors, not calibrated.
+# Counter frame from upstream constants: lab (-1.0, 2.0) -> counter centre (0.3, 1.6), Countertop1 top z = 0.8276.
+# Robot capability = G1-A audit (experiments/P2/G1A/REPORT.md): floor -> COUNTER_LEFT / COUNTER_RIGHT strict 9/9;
+# countertop-sourced robot picks UNSUPPORTED. Hence the resident's workspace STAGING is a FLOOR-LEVEL ABSTRACT
+# PREPARATION-ZONE PROXY in front of the counter (not a countertop) and the counter ends are storage.
+version = "prpl_lab3d_p2_v1"
+env = "kinder/PrplLab3D-o2-v0"
+object_half_extents = [0.05, 0.025, 0.025]
+
+[roles]
+workspace = "STAGING"
+workspace_zone = "STAGING_SIDE"
+away_zone = "AWAY"
+prep_region = "STAGING_PREP"
+
+[zones]
+STAGING_SIDE = [-1.05, 0.70, 0.0]
+COUNTER_FRONT = [0.30, 1.05, 1.5707963267948966]
+AWAY = [2.6, -2.6, 0.0]
+
+[routes]
+"STAGING_SIDE|COUNTER_FRONT" = [[-1.05, 0.70], [-0.4, 1.1], [0.30, 1.05]]
+"STAGING_SIDE|AWAY" = [[-1.05, 0.70], [-1.0, -1.2], [2.6, -2.6]]
+"COUNTER_FRONT|AWAY" = [[0.30, 1.05], [1.4, 0.4], [2.6, -2.6]]
+
+[placements.STAGING]
+zone = "STAGING_SIDE"
+kind = "floor"
+rect = [-0.75, -0.05, 0.40, 1.00]
+z_top = 0.0
+slots = { park = [-0.58, 0.88], prep = [-0.25, 0.60], side = [-0.62, 0.52] }
+
+[placements.COUNTER_LEFT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [-0.05, 0.30, 1.40, 1.80]
+z_top = 0.8276
+slots = { a = [0.05, 1.60], b = [0.19, 1.60] }
+
+[placements.COUNTER_RIGHT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [0.30, 0.65, 1.40, 1.80]
+z_top = 0.8276
+slots = { a = [0.55, 1.60], b = [0.41, 1.60] }
+
+[clear_regions.STAGING_PREP]
+placement = "STAGING"
+rect = [-0.40, -0.10, 0.45, 0.75]
+
+[robot]
+sources = ["STAGING"]
+destinations = ["COUNTER_RIGHT", "COUNTER_LEFT"]
+default_where = "COUNTER_RIGHT"
+symbolic_move_s = 60.0
+
+[observation]   # PrplLab3D slice observer is PRIVILEGED (no calibrated observation poses yet); coverage = everything
+human_zones = ["STAGING_SIDE", "COUNTER_FRONT"]
+object_placements = ["STAGING", "COUNTER_LEFT", "COUNTER_RIGHT"]
