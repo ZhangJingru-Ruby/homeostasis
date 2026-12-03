@@ -12,6 +12,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.ticker  # noqa: E402,F401
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 
 INK, INK2, GRID, SURF = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
@@ -285,6 +286,7 @@ def fig6(out, series: dict, sha):
             x = [i + (k - 1) * 0.25 for i in range(n)]
             ax.bar(x, l3, width=0.22, color="#1baf7a", edgecolor=SURF)
             ax.bar(x, l4, width=0.22, bottom=l3, color="#2a78d6", edgecolor=SURF)
+        ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
         ax.set_title(f"{h}  (timing {series['households'][h]['timing']}, placement {series['households'][h]['placement']})",
                      fontsize=9.5)
         ax.set_xticks(range(n))
@@ -302,11 +304,12 @@ def fig6(out, series: dict, sha):
         cens = [len(r["belief_after"]["censored"]) for r in rows]
         ax.plot(range(n), cens, marker="s", ms=6, lw=2, color="#6250d6", ls="--", label="censored by robot MOVE")
         ax.set_xticks(range(n))
-        ax.set_xlabel("episode (same household, persistent memory)")
+        ax.yaxis.set_major_locator(matplotlib.ticker.MaxNLocator(integer=True))
         if j == 0:
             ax.set_ylabel("WHEN evidence (cumulative)")
         ax.grid(axis="y", color=GRID, lw=0.6)
     axs[1, 0].legend(fontsize=7.5, frameon=False, loc="upper left")
+    fig.supxlabel("episode index (same household, persistent robot memory; S0 reset each episode)", fontsize=9.5, y=0.04)
     import matplotlib.patches as mp
     axs[0, -1].legend([mp.Patch(color="#1baf7a"), mp.Patch(color="#2a78d6")], ["L3", "L4"], fontsize=8, frameon=False,
                       title="observed non-robot\nresting place", title_fontsize=7.5, loc="upper left")
@@ -352,6 +355,7 @@ def fig_meter(out, rows, sha):
     ax.grid(axis="y", color=GRID, lw=0.6)
     fig.suptitle("Fig. M — Effort and Burden reported as a pair, no scalar (ACTUAL, symbolic tier T1, 4 households × seeds "
                  "100–119)", fontsize=10.5, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.06, 1, 0.95))
     caption(fig, f"Source: experiments/P2/G4/meter_rows.jsonl · app {sha} · Never = passive-robot reference with identical "
                  "intentions and horizon T = 4800 s · engineering validation of the meter, not a policy comparison claim")
     fig.savefig(out / "figM_meter_pairs.png", dpi=160, bbox_inches="tight")
@@ -364,7 +368,7 @@ def table_fig(out, name, title, cols, rows, widths, foot):
     ax.axis("off")
     t = ax.table(cellText=rows, colLabels=cols, colWidths=widths, loc="upper left", cellLoc="left")
     t.auto_set_font_size(False)
-    t.set_fontsize(8.3)
+    t.set_fontsize(8.0)
     t.scale(1, 1.45)
     for (i, j), c in t.get_celld().items():
         c.set_edgecolor(GRID)
@@ -386,20 +390,20 @@ def table_fig(out, name, title, cols, rows, widths, foot):
 
 
 def fig7(out, sha):
-    rows = [["floor/workspace → shelf L4", "VERIFIED strict 4/4 (o5, 3 worktop slots) + in-loop MOVEs", "—"],
-            ["floor/workspace → shelf L3", "partial: placed 4/4, full-MOVE 0/4 (retreat reverts; = G0)", "—"],
+    rows = [["floor/workspace → shelf L4", "VERIFIED strict 4/4 + in-loop MOVEs", "—"],
+            ["floor/workspace → shelf L3", "partial: placed 4/4, strict 0/4 (retreat)", "—"],
             ["floor → shelf L2 / L1, floor → floor", "unsupported / unreliable (G0)", "—"],
             ["shelf-sourced robot pick", "UNSUPPORTED (G0.5: Pick needs OnGround)", "—"],
             ["floor → counter (upstream goal)", "—", "VERIFIED strict 3/3 (G1-A T1)"],
-            ["floor → counter LEFT / RIGHT (2 destinations)", "—", "VERIFIED strict 6/6 (G1-A) + 6/6 slice feasibility"],
-            ["counter → counter (L↔R)", "—", "UNSUPPORTED strict 0/18 after repairs R1, R2 (non-selective / reverts / no plan)"],
+            ["floor → counter LEFT / RIGHT", "—", "VERIFIED strict 6/6 + 6/6 slice"],
+            ["counter → counter (L↔R)", "—", "UNSUPPORTED: strict 0/18 after R1 + R2"],
             ["counter → floor", "—", "UNSUPPORTED (no floor-place operator)"],
-            ["cabinet / drawer interiors", "—", "unsupported (no open/close skills; not attempted)"],
+            ["cabinet / drawer interiors", "—", "unsupported (no open/close skills)"],
             ["resident proxy in scene", "implemented (visual-only, non-colliding)", "implemented (visual-only, non-colliding)"],
-            ["robot observation tier", "implemented: visibility_filtered (2 fixed poses)", "partial: PRIVILEGED only (no calibrated poses)"],
-            ["shared hh2 engine (programs, history, meter)", "implemented (same code)", "implemented (same code; roles binding)"]]
+            ["robot observation tier", "implemented: visibility_filtered", "partial: PRIVILEGED only"],
+            ["shared hh2 engine", "implemented (same code)", "implemented (same code; roles binding)"]]
     table_fig(out, "fig7_env_capabilities.png", "Fig. 7 — Environment adapters and migration capability (VERIFIED evidence only)",
-              ["Capability / transition", "Shelf3D+ (diagnostic)", "PrplLab3D (deployment-oriented)"], rows, [0.27, 0.36, 0.37],
+              ["Capability / transition", "Shelf3D+ (diagnostic)", "PrplLab3D (deployment-oriented)"], rows, [0.30, 0.34, 0.36],
               f"Sources: experiments/G0/REPORT.md, P2/G1A/REPORT.md, P2 embodied feasibility + slice runs · app {sha} · strict = only "
               "target grasped, others < 5 mm, hand empty, 0 reverted steps, final region checked on executed truth")
 
