@@ -95,3 +95,18 @@ def paired(never: dict, pol: dict) -> dict:
     return {"dE_H_s": round(never["effort"]["C_H_s"] - pol["effort"]["C_H_s"], 3),
             "dM_h": round(never["burden"]["M_h"] - pol["burden"]["M_h"], 6),
             "completion_never": never["completion"], "completion_policy": pol["completion"]}
+
+
+def horizon_in_progress(resident, T: float) -> dict:
+    """Horizon audit (Phase III WP4; reported, NOT in eq. 1 under p2-v1). Convention p2-v1: an action's effect and its
+    record occur at its completion; C_H sums completed effort actions with t_end <= T, so the elapsed part of an
+    effort action in progress at T is not charged. This reports that part so its size is visible. Proposed (not
+    applied) convention p2-v1.1: C_H + elapsed in-progress effort, the effect still at completion."""
+    a = resident.pending
+    if a is None or a.t_start >= T - 1e-9:
+        return {"in_progress": None, "elapsed_effort_uncharged_s": 0.0}
+    el = round(max(0.0, min(T, a.t_end) - a.t_start), 3)
+    return {"in_progress": {"prim": a.prim, "category": a.category, "obj": a.obj, "t_start": round(a.t_start, 3),
+                            "t_end": round(a.t_end, 3), "elapsed_before_T_s": el},
+            "elapsed_effort_uncharged_s": el if a.category in EFFORT_CATS else 0.0}
+

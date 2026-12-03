@@ -6,9 +6,17 @@ Loop per robot epoch t = 0, dt, 2dt, ... <= T:
   history.append(obs) -> events     typed public events
   belief.ingest(new events, obs)    persistent per-household memory (robot-side)
   a = policy.act(history, belief)   WAIT | MOVE(o, l)
-  MOVE: world.robot_move -> report; resident awareness hook (physical co-location only); post-MOVE observation
+  MOVE: world.robot_move -> report; resident awareness hook (physical co-location only)
 The robot MOVE is atomic in household time (its simulated duration is recorded, not advanced). After the last epoch the
 resident runs to T. All meter quantities use the same T for every policy (matched horizon).
+
+Observation after a MOVE (contract corrected 2026-12-03, Phase III WP4): in protocol p2-v1 (default) the robot's next
+observation is the NEXT epoch's (t + dt); there is no immediate post-MOVE observation (the earlier docstring said so,
+the loop never did). `post_move_observation=True` adds one observation at the MOVE time right after the MOVE (tag
+"post_move"), ingested by belief/ledger but not followed by a second policy decision; it changes the robot's information
+budget and is labelled protocol "p2-v1+pmo". Optional `ledger` (hh2.intervals.IntervalLedger) is fed the same events
+and observations as the belief; optional `horizon_audit=True` reports the resident action in progress at T (its
+elapsed part is NOT in eq. 1 under p2-v1). Neither option changes any p2-v1 output field.
 """
 
 from __future__ import annotations
@@ -19,14 +27,15 @@ from pathlib import Path
 
 from . import PROTOCOL, check_seed
 from .history import PublicHistory, SymbolicObserver
-from .meter import BurdenRecorder, a4_analogue, burden, completion, effort
+from .meter import BurdenRecorder, a4_analogue, burden, completion, effort, horizon_in_progress
 from .profile import draw_intentions, rng_streams
 from .resident import Resident, TimeModel
 
 
 def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: int = 0, observer=None,
                 intentions: dict | None = None, awareness: str = "unaware", tm: TimeModel | None = None,
-                out: Path | None = None, hooks: dict | None = None, cleanup_reaction: str = "search") -> dict:
+                out: Path | None = None, hooks: dict | None = None, cleanup_reaction: str = "search",
+                ledger=None, post_move_observation: bool = False, horizon_audit: bool = False) -> dict:
     check_seed(seed)
     t_wall = time.time()
     hooks = hooks or {}
@@ -49,6 +58,8 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
         hooks["created"](res, rec, hist)
     if belief is not None:
         belief.begin_episode(episode_id)
+    if ledger is not None:
+        ledger.begin_episode(episode_id)
     moves, decisions, n_ev = [], [], 0
     t = 0.0
     while t <= T + 1e-9:
@@ -60,6 +71,8 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
         n_ev = len(hist.events)
         if belief is not None:
             belief.ingest(new, obs)
+        if ledger is not None:
+            ledger.ingest(new, obs)
         a = policy.act(hist, belief)
         decisions.append({"t": t, **{k: a.get(k) for k in ("action", "target", "dest", "why")}})
         if hooks.get("decision"):
@@ -74,6 +87,15 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
             hist.attach_robot(a, rep)
             if hooks.get("after_move"):
                 hooks["after_move"](t, rep)
+            if post_move_observation:
+                obs = observer.observe(t, world, res.zone, tag="post_move")
+                hist.append_observation(obs)
+                new = hist.events[n_ev:]
+                n_ev = len(hist.events)
+                if belief is not None:
+                    belief.ingest(new, obs)
+                if ledger is not None:
+                    ledger.ingest(new, obs)
         else:
             hist.attach_robot(a)
         if hooks.get("after_epoch"):
@@ -83,6 +105,8 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
     rec.snap(T)
     if belief is not None:
         belief.end_episode(T)
+    if ledger is not None:
+        ledger.end_episode(T)
     b = burden(rec, T)
     out_d = {"protocol": PROTOCOL, "household_id": profile.hid, "episode_id": int(episode_id), "seed": int(seed),
              "policy": policy.name, "policy_tier": policy.tier, "awareness": awareness,
@@ -93,6 +117,12 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
                                                                                      if k != "segments"},
              "completion": completion(res), "a4_analogue": a4_analogue(rec, b, res, moves, T), "moves": moves,
              "history_problems": hist.validate(), "wall_s": round(time.time() - t_wall, 3)}
+    if post_move_observation:
+        out_d["protocol"] = PROTOCOL + "+pmo"
+    if ledger is not None:
+        out_d["intervals"] = {"summary": ledger.summary(), "records": ledger.records()}
+    if horizon_audit:
+        out_d["horizon"] = horizon_in_progress(res, T)
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         (out / "summary.json").write_text(json.dumps(out_d, indent=1, default=str))
