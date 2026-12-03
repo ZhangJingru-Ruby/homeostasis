@@ -271,7 +271,7 @@ def fig5(out, ep_dir: Path, sha, pairs):
 
 
 # ------------------------------------------------------------------ 6 series + belief (actual)
-def fig6(out, series: dict, sha):
+def fig6(out, series: dict, sha, src="G3"):
     HH = list(series["households"])
     fig, axs = plt.subplots(2, len(HH), figsize=(14, 6.4), sharey="row")
     pol = "BeliefRef-observe2"
@@ -314,9 +314,10 @@ def fig6(out, series: dict, sha):
     axs[0, -1].legend([mp.Patch(color="#1baf7a"), mp.Patch(color="#2a78d6")], ["L3", "L4"], fontsize=8, frameon=False,
                       title="observed non-robot\nresting place", title_fontsize=7.5, loc="upper left")
     fig.suptitle("Fig. 6 — Repeated household experience: legitimate public evidence accumulates in persistent per-household "
-                 "memory (ACTUAL, symbolic tier T1; policy BeliefRef-observe2: WAIT in e0–e1, then act)", fontsize=10.5, x=0.01,
+                 f"memory (ACTUAL, symbolic tier T1, {series.get('coverage', 'declared')} coverage; policy BeliefRef-observe2: "
+                 "WAIT in e0–e1, then act)", fontsize=10.5, x=0.01,
                  ha="left")
-    caption(fig, f"Source: experiments/P2/G3/series.json (seeds {series['seeds']}) · app {sha} · ★ = later MOVE whose WHERE came "
+    caption(fig, f"Source: experiments/P2/{src}/series.json (seeds {series['seeds']}) · app {sha} · ★ = later MOVE whose WHERE came "
                  "from stored evidence · identical first observation in all 4 households: "
                  f"{series['checks']['identical_first_observation_across_households']} · reference counts, not a learning method")
     fig.savefig(out / "fig6_series_belief.png", dpi=160, bbox_inches="tight")
@@ -359,6 +360,51 @@ def fig_meter(out, rows, sha):
     caption(fig, f"Source: experiments/P2/G4/meter_rows.jsonl · app {sha} · Never = passive-robot reference with identical "
                  "intentions and horizon T = 4800 s · engineering validation of the meter, not a policy comparison claim")
     fig.savefig(out / "figM_meter_pairs.png", dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+# ------------------------------------------------------------------ R resident reaction sensitivity (Ruby 2026-12-03)
+def fig_reaction(out, meters: dict, sha, src):
+    """meters = {"search": summary, "trust": summary} from run_meter meter_summary.json (same seeds, same policies)."""
+    pols = ("Immediate", "WaitK", "OracleRelease", "OracleRelease-capable")
+    labels = ("Immediate", "WaitK", "Oracle\n(privileged)", "Oracle, capability-aware\n(privileged)")
+    rxs = (("search", "#2a78d6", "search: resident looks for a missing object (default)"),
+           ("trust", "#eb6834", "trust: resident assumes it was put away (declared variant)"))
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.9))
+    panels = ((axs[0], "mean_dE_H_s", "ΔE_H = C_H(Never) − C_H(π)  [s]\n(> 0: human seconds saved)", "{:+.1f}", 0.5,
+               "Effort, W07 eq. 1 (tidy not counted)"),
+              (axs[1], "mean_dM_h", "ΔM_h = M_h(Never) − M_h(π)\n(> 0: less preference burden)", "{:+.3f}", 0.002,
+               "Preference burden, W07 eq. 3–5"))
+    for ax, key, ylab, fmt, off, title in panels:
+        for k, (rx, col, lab) in enumerate(rxs):
+            v = [meters[rx][p][key] for p in pols]
+            x = [i + (k - 0.5) * 0.36 for i in range(len(pols))]
+            ax.bar(x, v, width=0.34, color=col, edgecolor=SURF, lw=1.5, label=lab)
+            for xi, vi in zip(x, v):
+                ax.text(xi, vi + (off if vi >= 0 else -off), fmt.format(vi), ha="center",
+                        va="bottom" if vi >= 0 else "top", fontsize=8, color=INK2)
+        ax.axhline(0, color=INK, lw=1.0)
+        ax.set_xticks(range(len(pols)))
+        ax.set_xticklabels(labels, fontsize=8.5)
+        ax.set_ylabel(ylab)
+        ax.set_title(title, fontsize=9.5, loc="left")
+        ax.grid(axis="y", color=GRID, lw=0.6)
+        ax.set_axisbelow(True)
+        lo, hi = ax.get_ylim()
+        ax.set_ylim(lo - (hi - lo) * 0.06, hi + (hi - lo) * 0.06)
+    bound = meters["search"]["Never"]["mean_C_H_s"]
+    axs[0].axhline(bound, color=INK2, lw=1, ls="--")
+    axs[0].text(-0.45, bound + 0.5, f"upper bound for any policy: C_H(Never) = {bound:.1f} s", fontsize=8, color=INK2,
+                ha="left", va="bottom")
+    h, lab = axs[0].get_legend_handles_labels()
+    fig.legend(h, lab, loc="upper left", bbox_to_anchor=(0.01, 0.95), ncol=2, frameon=False, fontsize=8.5)
+    fig.suptitle("Fig. R — How the resident reacts to a missing object decides whether robot errors cost effort or burden "
+                 "(ACTUAL, symbolic tier T1, calibrated coverage)", fontsize=10.5, x=0.01, ha="left")
+    fig.tight_layout(rect=(0, 0.05, 1, 0.9))
+    caption(fig, f"Source: experiments/P2/{src}/{{search,trust}}/meter_summary.json · app {sha} · 80 matched scenarios per "
+                 "policy (4 households × seeds 100–119), Never with identical intentions, T = 4800 s · reactions are declared "
+                 "resident variants (no human data) · seconds simulated")
+    fig.savefig(out / "figR_reaction_sensitivity.png", dpi=160, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -434,8 +480,17 @@ def main() -> None:
     ap.add_argument("--p2", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--sha", required=True)
+    ap.add_argument("--only", nargs="*", default=None, help="subset, e.g. fig6 figR (default: all)")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    want = (lambda n: a.only is None or n in a.only)
+    if want("figR"):
+        fig_reaction(a.out, {rx: json.loads((a.p2 / "G4_oracle_capable" / rx / "meter_summary.json").read_text())["summary"]
+                             for rx in ("search", "trust")}, a.sha, "G4_oracle_capable")
+    if want("fig6"):              # calibrated coverage = default T1 tier (Ruby 2026-12-03); v1 declared in P2/G3
+        fig6(a.out, json.loads((a.p2 / "G3_v2" / "series.json").read_text()), a.sha, "G3_v2")
+    if a.only is not None:
+        return
     fig1(a.out, a.sha)
     fig2(a.out, a.sha)
     fig3(a.out, a.sha)
@@ -447,7 +502,6 @@ def main() -> None:
     fig5(a.out, ep, a.sha, [("future B · robot WAITs", "H_AA_cooking-future_B_Never_s100"),
                             ("future B · same MOVE (spice→L4)", "H_AA_cooking-future_B_ProbeMove_s100"),
                             ("Reading mug · robot WAITs", "H_AA_reading-mug_Never_s100")])
-    fig6(a.out, json.loads((a.p2 / "G3" / "series.json").read_text()), a.sha)
     fig_meter(a.out, [json.loads(x) for x in (a.p2 / "G4" / "meter_rows.jsonl").read_text().splitlines() if x.strip()], a.sha)
     fig7(a.out, a.sha)
     fig8(a.out, a.sha)
