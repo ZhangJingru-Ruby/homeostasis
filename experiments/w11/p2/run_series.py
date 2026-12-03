@@ -29,18 +29,23 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--episodes", type=int, default=6)
     ap.add_argument("--seed0", type=int, default=100)
+    ap.add_argument("--coverage", default="declared", choices=["declared", "calibrated"])
     a = ap.parse_args()
+    import json as _j
+    from hh2.history import SymbolicObserver
+    COV = _j.loads((HERE / "configs" / "shelf3d_plus_p2_coverage.json").read_text()) if a.coverage == "calibrated" else None
     b = SceneBinding.load()
     cfg = load_households()
     seeds = list(range(a.seed0, a.seed0 + a.episodes))
-    out = {"seeds": seeds, "tier": "T1-symbolic", "households": {}}
+    out = {"seeds": seeds, "tier": "T1-symbolic", "coverage": a.coverage, "households": {}}
     for pol in ("BeliefRef-observe2", "BeliefRef", "WaitK", "Never"):
         store = BeliefStore()                      # one store per policy family; households isolated inside it
         for h in HH:
             p = HouseholdProfile.from_config(cfg, h)
             rows = run_series(p, b, lambda: SymbolicWorld(b, p.objects),
                               lambda: POLICIES[pol](b.robot["destinations"], b.robot["default_where"], k=5), store,
-                              seeds, out=(a.out / "episodes" / pol) if pol.startswith("BeliefRef") else None)
+                              seeds, out=(a.out / "episodes" / pol) if pol.startswith("BeliefRef") else None,
+                              observer=SymbolicObserver(b, COV))
             hh = out["households"].setdefault(h, {"timing": p.timing_id, "placement": p.placement_id})
             hh[pol] = [{"episode": r["episode_id"], "seed": r["seed"], "program": r["intentions"]["activities"][0]["program"],
                         "variant": r["intentions"]["activities"][0]["params"]["variant"],

@@ -23,6 +23,7 @@ from hh2.policy import POLICIES  # noqa: E402
 from hh2.profile import HouseholdProfile, draw_intentions, load_households, rng_streams  # noqa: E402
 from hh2.resident import EFFORT_CATS, TimeModel  # noqa: E402
 from hh2.world import SymbolicWorld  # noqa: E402
+from hh2.history import SymbolicObserver  # noqa: E402
 
 HH = ("H_AA", "H_AB", "H_BA", "H_BB")
 POLS = ("Never", "Immediate", "WaitK", "OracleRelease")
@@ -35,7 +36,7 @@ def sign(x, eps=1e-9):
     return "+" if x > eps else "-" if x < -eps else "0"
 
 
-def run_block(b, cfg, seeds, tm_over=None, pols=POLS):
+def run_block(b, cfg, seeds, tm_over=None, pols=POLS, cov=None):
     rows = []
     for h in HH:
         p = HouseholdProfile.from_config(cfg, h)
@@ -45,7 +46,8 @@ def run_block(b, cfg, seeds, tm_over=None, pols=POLS):
             res = {}
             for pn in pols:
                 pol = POLICIES[pn](b.robot["destinations"], b.robot["default_where"], k=5)
-                r = run_episode(p, b, SymbolicWorld(b, p.objects), pol, HouseholdBelief(h), seed=s, intentions=it, tm=tm)
+                r = run_episode(p, b, SymbolicWorld(b, p.objects), pol, HouseholdBelief(h), seed=s, intentions=it, tm=tm,
+                                observer=SymbolicObserver(b, cov))
                 r.pop("_objects")
                 res[pn] = r
             for pn in pols:
@@ -94,18 +96,22 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seeds", type=int, nargs=2, default=[100, 119])
+    ap.add_argument("--coverage", default="declared", choices=["declared", "calibrated"])
     a = ap.parse_args()
+    import json as _j
+    from hh2.history import SymbolicObserver
+    COV = _j.loads((HERE / "configs" / "shelf3d_plus_p2_coverage.json").read_text()) if a.coverage == "calibrated" else None
     b, cfg = SceneBinding.load(), load_households()
     seeds = list(range(a.seeds[0], a.seeds[1] + 1))
-    rows = run_block(b, cfg, seeds)
-    res = {"tier": "T1-symbolic", "seeds": seeds, "households": HH, "summary": summarize(rows),
+    rows = run_block(b, cfg, seeds, cov=COV)
+    res = {"tier": "T1-symbolic", "coverage": a.coverage, "seeds": seeds, "households": HH, "summary": summarize(rows),
            "by_household": {h: summarize([r for r in rows if r["household"] == h]) for h in HH},
            "by_program_variant": {}}
     for pv in sorted({(r["program"], r["variant"]) for r in rows}):
         res["by_program_variant"]["/".join(pv)] = summarize([r for r in rows if (r["program"], r["variant"]) == pv])
     sens = {}
     for name, over in TM_VARIANTS.items():
-        rr = run_block(b, cfg, seeds, over, pols=("Never", "WaitK"))
+        rr = run_block(b, cfg, seeds, over, pols=("Never", "WaitK"), cov=COV)
         sm = summarize(rr)
         sens[name] = {"Never_mean_C_H_s": sm["Never"]["mean_C_H_s"], "WaitK_mean_C_H_s": sm["WaitK"]["mean_C_H_s"],
                       "WaitK_mean_dE_H_s": sm["WaitK"]["mean_dE_H_s"], "WaitK_mean_dM_h": sm["WaitK"]["mean_dM_h"],

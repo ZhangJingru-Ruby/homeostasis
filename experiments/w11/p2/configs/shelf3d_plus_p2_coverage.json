@@ -1,0 +1,104 @@
+{
+ "tau_px": 50,
+ "seeds": [
+  100,
+  101
+ ],
+ "poses": [
+  [
+   "S2",
+   6
+  ],
+  [
+   "S2",
+   1
+  ]
+ ],
+ "provenance": "evaluator segmentation pixel counts (privileged calibration); resident proxy at AWAY (no human occlusion)",
+ "slots": {
+  "L2:a": {
+   "px_per_seed": [
+    156,
+    156
+   ],
+   "covered": true
+  },
+  "L2:b": {
+   "px_per_seed": [
+    284,
+    284
+   ],
+   "covered": true
+  },
+  "L2:c": {
+   "px_per_seed": [
+    119,
+    119
+   ],
+   "covered": true
+  },
+  "L3:a": {
+   "px_per_seed": [
+    39,
+    39
+   ],
+   "covered": false
+  },
+  "L3:b": {
+   "px_per_seed": [
+    291,
+    291
+   ],
+   "covered": true
+  },
+  "L3:c": {
+   "px_per_seed": [
+    238,
+    238
+   ],
+   "covered": true
+  },
+  "L4:a": {
+   "px_per_seed": [
+    0,
+    0
+   ],
+   "covered": false
+  },
+  "L4:b": {
+   "px_per_seed": [
+    293,
+    293
+   ],
+   "covered": true
+  },
+  "L4:c": {
+   "px_per_seed": [
+    234,
+    234
+   ],
+   "covered": true
+  },
+  "WORKTOP:park": {
+   "px_per_seed": [
+    850,
+    850
+   ],
+   "covered": true
+  },
+  "WORKTOP:prep": {
+   "px_per_seed": [
+    2592,
+    2592
+   ],
+   "covered": true
+  },
+  "WORKTOP:side": {
+   "px_per_seed": [
+    1422,
+    1422
+   ],
+   "covered": true
+  }
+ }
+}

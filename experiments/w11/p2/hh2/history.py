@@ -26,10 +26,24 @@ OBS_KEYS = {"t", "tag", "tier", "human", "objects"}
 class SymbolicObserver:
     tier = "T1-symbolic(coverage-gated truth; identity privileged)"
 
-    def __init__(self, binding) -> None:
+    def __init__(self, binding, slot_coverage: dict | None = None) -> None:
         self.b = binding
         self.h_cov = set(binding.observation["human_zones"])
         self.o_cov = set(binding.observation["object_placements"])
+        self.slot_cov = None
+        if slot_coverage is not None:      # v2: slot-level coverage calibrated from embodied renders
+            self.slot_cov = {k for k, v in slot_coverage["slots"].items() if v["covered"]}
+            self.tier = "T1-symbolic(slot coverage calibrated from T2 renders; identity privileged)"
+
+    def _visible(self, world, o: str, pl: str) -> bool:
+        if self.slot_cov is None:
+            return pl in self.o_cov
+        sl = (world.slot.get(o) or (None, None))[1]
+        if sl is None and pl in self.b.placements:       # e.g. robot-placed: nearest declared slot
+            x, y = world.pose(o)[:2]
+            sl = min(self.b.placements[pl].slots, key=lambda k: (self.b.placements[pl].slots[k][0] - x) ** 2 +
+                     (self.b.placements[pl].slots[k][1] - y) ** 2)
+        return f"{pl}:{sl}" in self.slot_cov
 
     def observe(self, t: float, world, resident_zone: str, tag: str = "obs") -> dict:
         human = {z: ("detected" if (z == resident_zone and z in self.h_cov) else
@@ -40,7 +54,7 @@ class SymbolicObserver:
             if pl == "HELD":
                 objs[o] = WITH_RESIDENT if resident_zone in self.h_cov else None
             else:
-                objs[o] = pl if pl in self.o_cov else None
+                objs[o] = pl if self._visible(world, o, pl) else None
         return {"t": round(float(t), 3), "tag": tag, "tier": self.tier, "human": human, "objects": objs}
 
 
