@@ -75,6 +75,9 @@ class WorldPort:
     def resident_carry(self, obj: str, zone: str, t: float) -> None:
         """Held object follows the resident (visual attachment in embodied worlds)."""
 
+    def set_resident_zone(self, zone: str, t: float = 0.0) -> None:
+        """Embodiment hook: visible proxy at the resident's zone (no-op in the symbolic world)."""
+
     def robot_move(self, obj: str, dest: str, t: float) -> dict:
         raise NotImplementedError
 
@@ -122,7 +125,7 @@ class SymbolicWorld(WorldPort):
         self.slot[obj] = (placement, slot)
         self._log(t, obj, "resident")
 
-    def robot_move(self, obj: str, dest: str, t: float) -> dict:
+    def robot_move(self, obj: str, dest: str, t: float, frame=None) -> dict:
         why = self.capability_check(obj, dest)
         rep = {"target": obj, "dest": dest, "source": self.placement_of(obj), "t": t, "tier": self.tier,
                "robot_time_s": 0.0}

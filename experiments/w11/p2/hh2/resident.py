@@ -175,6 +175,7 @@ class Resident:
         def eff(t):
             self.zone_track.append((t - d / self.tm.v_walk_mps, z0, zone, t))
             self.zone = zone
+            self.w.set_resident_zone(zone, t)
             for o in self.holding:
                 self.w.resident_carry(o, zone, t)
             return {"ok": True}

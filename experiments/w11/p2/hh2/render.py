@@ -40,7 +40,7 @@ def font(size: int, bold: bool = False):
 
 # ------------------------------------------------------------------ cameras (visualization only)
 OVERVIEW_SHELF3D = {"eye": (-0.3, -1.6, 2.5), "target": (0.8, 1.4, 0.4), "fov": 72}
-CLOSEUPS_SHELF3D = {"worktop": {"eye": (-0.25, -0.2, 1.3), "target": (-0.95, 0.5, 0.1), "fov": 55},
+CLOSEUPS_SHELF3D = {"worktop": {"eye": (-0.45, -0.1, 0.85), "target": (-0.93, 0.45, 0.0), "fov": 62},
                     "shelf": {"eye": (2.0, 1.15, 1.05), "target": (2.0, 2.4, 0.55), "fov": 60}}
 
 
@@ -137,13 +137,15 @@ def _timeline(d, T: dict) -> None:
     d.text((tn - 22, CANVAS[1] - 22), T.get("t_now_label", ""), font=font(12, True), fill=WHITE)
 
 
-def save_gif(frames: list[Image.Image], holds: list[int], path: Path, mp4: bool = True) -> dict:
-    """GIF with per-frame durations (holds in units of FRAME_MS) + optional MP4 (imageio/ffmpeg if available)."""
+def save_gif(frames: list[Image.Image], holds: list[int], path: Path, mp4: bool = True, gif_scale: float = 0.5) -> dict:
+    """GIF (scaled by gif_scale to keep repository size bounded) with per-frame durations (holds x FRAME_MS) + MP4 at
+    full 1400x750 resolution (imageio/ffmpeg)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    pal = [f.convert("P", palette=Image.ADAPTIVE, colors=200) for f in frames]
+    sz = (int(CANVAS[0] * gif_scale), int(CANVAS[1] * gif_scale))
+    pal = [f.resize(sz, Image.LANCZOS).convert("P", palette=Image.ADAPTIVE, colors=160) for f in frames]
     durs = [FRAME_MS * max(1, h) for h in holds]
     pal[0].save(path, save_all=True, append_images=pal[1:], duration=durs, loop=0, optimize=False, disposal=1)
-    info = {"gif": str(path), "frames": len(frames), "duration_s": sum(durs) / 1000}
+    info = {"gif": str(path), "gif_size": list(sz), "frames": len(frames), "duration_s": sum(durs) / 1000}
     if mp4:
         try:
             import imageio.v2 as imageio
@@ -157,3 +159,25 @@ def save_gif(frames: list[Image.Image], holds: list[int], path: Path, mp4: bool 
         except Exception as e:  # noqa: BLE001
             info["mp4_error"] = f"{type(e).__name__}: {e}"[:200]
     return info
+
+
+def title_card(title: str, lines: list[str], foot: str = "") -> Image.Image:
+    im = Image.new("RGB", CANVAS, BG)
+    d = ImageDraw.Draw(im)
+    d.text((80, 120), title, font=font(40, True), fill=WHITE)
+    y = 210
+    for ln in lines:
+        txt, col = ln if isinstance(ln, tuple) else (ln, WHITE)
+        d.text((80, y), txt, font=font(24), fill=col)
+        y += 40
+    if foot:
+        d.text((80, CANVAS[1] - 70), foot, font=font(16), fill=MUTED)
+    return im
+
+
+def concat_gif(segments: list[tuple[list, list]], path: Path) -> dict:
+    frames, holds = [], []
+    for f, h in segments:
+        frames += f
+        holds += h
+    return save_gif(frames, holds, path)

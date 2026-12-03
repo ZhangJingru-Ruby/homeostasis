@@ -13,7 +13,7 @@ start_zone = "AWAY"
 [reset]   # S0: {object: [placement, slot]}; acceptable to EVERY household (no policy-independent burden at t=0)
 book = ["L3", "a"]
 mug = ["L4", "a"]
-spice = ["L3", "b"]
+spice = ["L3", "c"]       # centre slots (b) of L3/L4 kept free for robot placements
 bowl = ["L2", "a"]
 
 [time_model]   # simulated human action time; constants are declared assumptions, NOT calibrated to real humans

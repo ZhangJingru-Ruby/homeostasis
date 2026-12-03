@@ -35,14 +35,17 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
     tm = tm or TimeModel.from_dict(profile.time_model)
     observer = observer or SymbolicObserver(binding)
     T, dt = profile.horizon_s, profile.robot_epoch_s
-    world.setup(dict(profile.reset), t=0.0)
+    world.setup({o: v for o, v in profile.reset.items() if o in world.objects}, t=0.0)
     res = Resident(profile, it, world, binding, tm, awareness, rng=streams["resident_outcomes"])
+    world.set_resident_zone(res.zone, 0.0)
     rec = BurdenRecorder(profile, world, res)
     res.listeners = [rec.snap]
     rec.snap(0.0)
     if hasattr(policy, "resident"):     # privileged oracle only
         policy.resident, policy.profile = res, profile
     hist = PublicHistory(binding, profile.hid, episode_id)
+    if hooks.get("created"):
+        hooks["created"](res, rec, hist)
     if belief is not None:
         belief.begin_episode(episode_id)
     moves, decisions, n_ev = [], [], 0
@@ -58,8 +61,11 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
             belief.ingest(new, obs)
         a = policy.act(hist, belief)
         decisions.append({"t": t, **{k: a.get(k) for k in ("action", "target", "dest", "why")}})
+        if hooks.get("decision"):
+            hooks["decision"](t, obs, a)
         if a["action"] == "MOVE":
-            rep = world.robot_move(a["target"], a["dest"], t)
+            rep = world.robot_move(a["target"], a["dest"], t,
+                                   **({"frame": hooks["move_frame"]} if hooks.get("move_frame") else {}))
             rep["policy_why"] = a.get("why")
             moves.append(rep)
             res.on_robot_move(rep, t)

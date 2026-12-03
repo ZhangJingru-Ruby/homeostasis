@@ -141,4 +141,21 @@ class OracleRelease(Policy):
         return {"action": "WAIT", "why": "privileged: nothing released"}
 
 
-POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, OracleRelease)}
+class ProbeMove(Policy):
+    """DESIGN PROBE, not a contender (tier `probe`): the experimenter names ONE object; the robot MOVEs it to the
+    default WHERE once it is seen on the workspace and the resident has been absent from the workspace zone for k
+    epochs (public history only). Used to show the SAME physical MOVE under different futures."""
+    name = "ProbeMove"
+    tier = "probe(experimenter-chosen object; public trigger)"
+    target = "spice"
+
+    def act(self, history, belief=None) -> dict:
+        done = any(e["robot"]["action"] == "MOVE" for e in history.entries[:-1])
+        c = self.candidates(history.entries[-1])
+        if done or self.target not in c or self._absent_for(history) < self.k:
+            return {"action": "WAIT", "why": "probe waiting"}
+        return self._move(self.target, self.default_where, f"probe: resident absent {self._absent_for(history)} epochs",
+                          history)
+
+
+POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, OracleRelease, ProbeMove)}
