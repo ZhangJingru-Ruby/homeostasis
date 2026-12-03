@@ -1,0 +1,144 @@
+"""HouseholdPolicy (component 11): canonical WAIT / MOVE(o, l) only. Inputs: PublicHistory (+ HouseholdBelief built
+from it) + the declared robot capability list + the declared default WHERE. Never theta, profiles or intentions.
+
+Baselines (standing references, not contenders for a method claim):
+  Never        always WAIT (passive-robot reference pi_0 for Delta E_H)
+  Immediate    MOVE the first object seen on a robot-pickable source as soon as it is seen
+  WaitK        MOVE it once the resident has not been detected at the workspace zone for k consecutive epochs
+  BeliefRef    reference accumulator: WHEN from P(return | elapsed) when evidence exists (else WaitK default), WHERE
+               from observed non-robot resting destinations when evidence exists (else default WHERE)
+  OracleRelease  PRIVILEGED DIAGNOSTIC (tier label `privileged_oracle`): reads the resident's private g_t and Theta_h.
+               Never part of the ordinary pipeline; used only as an upper reference in demonstrations.
+Interaction interface (D6): `Interaction` declares INFORM / ASK as interface-level capabilities; no policy here emits
+them, and the episode loop only executes WAIT / MOVE.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+WORKSPACE, WORKSPACE_ZONE = "WORKTOP", "DESK"
+
+
+@dataclass(frozen=True)
+class Interaction:
+    """D6 interface placeholder. kind in {INFORM, ASK}; not an ordinary policy action this sprint."""
+    kind: str
+    obj: str
+    payload: dict
+
+
+class Policy:
+    name = "base"
+    tier = "public"
+
+    def __init__(self, destinations: list[str], default_where: str, k: int = 5, p_thresh: float = 0.25) -> None:
+        self.dest, self.default_where, self.k, self.p_thresh = list(destinations), default_where, int(k), p_thresh
+
+    def act(self, history, belief=None) -> dict:
+        raise NotImplementedError
+
+    @staticmethod
+    def candidates(entry: dict) -> list[str]:
+        return [o for o, at in sorted(entry["obs"]["objects"].items()) if at == WORKSPACE]
+
+    def _absent_for(self, history) -> int:
+        n = 0
+        for e in reversed(history.entries):
+            if e["obs"]["human"].get(WORKSPACE_ZONE) == "detected":
+                break
+            n += 1
+        return n
+
+    def _move(self, o, d, why, history=None) -> dict:
+        """Robot-side refusal memory (own reports only): a destination whose MOVE of o was refused or failed earlier in
+        this episode is not retried; the next declared destination is used, else WAIT."""
+        if history is not None:
+            bad = {(e["robot"]["target"], e["robot"]["dest"]) for e in history.entries
+                   if e["robot"]["action"] == "MOVE" and not (e["robot"].get("report") or {}).get("placed")}
+            order = [d] + [x for x in self.dest if x != d]
+            ok = [x for x in order if (o, x) not in bad]
+            if not ok:
+                return {"action": "WAIT", "why": f"all destinations failed for {o}"}
+            if ok[0] != d:
+                why += f"; {d} failed before -> {ok[0]}"
+            d = ok[0]
+        return {"action": "MOVE", "target": o, "dest": d, "why": why}
+
+
+class Never(Policy):
+    name = "Never"
+
+    def act(self, history, belief=None) -> dict:
+        return {"action": "WAIT", "why": "never"}
+
+
+class Immediate(Policy):
+    name = "Immediate"
+
+    def act(self, history, belief=None) -> dict:
+        c = self.candidates(history.entries[-1])
+        return self._move(c[0], self.default_where, "seen on workspace", history) if c else {"action": "WAIT", "why": "none"}
+
+
+class WaitK(Policy):
+    name = "WaitK"
+
+    def act(self, history, belief=None) -> dict:
+        c = self.candidates(history.entries[-1])
+        if not c:
+            return {"action": "WAIT", "why": "none"}
+        a = self._absent_for(history)
+        if a < self.k:
+            return {"action": "WAIT", "why": f"resident absent {a}/{self.k} epochs"}
+        return self._move(c[0], self.default_where, f"resident absent {a} epochs", history)
+
+
+class BeliefRef(Policy):
+    name = "BeliefRef"
+
+    def act(self, history, belief=None) -> dict:
+        e = history.entries[-1]
+        c = self.candidates(e)
+        if not c:
+            return {"action": "WAIT", "why": "none"}
+        if e["obs"]["human"].get(WORKSPACE_ZONE) == "detected":
+            return {"action": "WAIT", "why": "resident at workspace"}
+        t = e["t"]
+        for o in c:
+            t_open = belief.open.get(o) if belief else None
+            elapsed = (t - t_open) if t_open is not None else 0.0
+            p, n = belief.p_return(o, elapsed) if belief else (None, 0)
+            if p is None or n < 2:
+                if self._absent_for(history) < self.k:
+                    continue
+                why = f"no WHEN evidence (n={n}): default wait {self.k} epochs"
+            elif p >= self.p_thresh:
+                continue
+            else:
+                why = f"P(return | {elapsed:.0f}s) = {p:.2f} < {self.p_thresh} (n={n})"
+            w, nw = belief.where_estimate(o, self.dest) if belief else (None, 0)
+            dest = w or self.default_where
+            return self._move(o, dest, why + (f"; WHERE {dest} from {nw} obs" if w else f"; default WHERE {dest}"),
+                              history)
+        return {"action": "WAIT", "why": "evidence says the resident may still return"}
+
+
+class OracleRelease(Policy):
+    """PRIVILEGED DIAGNOSTIC: reads resident private state through an explicit handle."""
+    name = "OracleRelease"
+    tier = "privileged_oracle"
+
+    def __init__(self, *a, resident=None, profile=None, **kw) -> None:
+        super().__init__(*a, **kw)
+        self.resident, self.profile = resident, profile
+
+    def act(self, history, belief=None) -> dict:
+        for o in self.candidates(history.entries[-1]):
+            if self.resident.g(o):
+                acc = [d for d in self.dest if self.profile.acceptable(o, d)]
+                return self._move(o, acc[0] if acc else self.default_where, "privileged: released", history)
+        return {"action": "WAIT", "why": "privileged: nothing released"}
+
+
+POLICIES = {p.name: p for p in (Never, Immediate, WaitK, BeliefRef, OracleRelease)}

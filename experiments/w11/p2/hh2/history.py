@@ -1,0 +1,132 @@
+"""Observer (symbolic tier), PublicHistory v2 and typed public events (components 8-9).
+
+SymbolicObserver (T1): coverage-gated truth, i.e. an object is reported at a placement iff that placement is in the
+declared robot coverage (G1 T3 calibration: WORKTOP, L3, L4; not L2); the resident's zone iff the zone is covered
+(DESK, SHELF_SIDE; not AWAY); an object held by a visible resident is reported WITH_RESIDENT. Identity = simulator
+identity (privileged correspondence, as the G1 visibility_filtered tier). Embodied tiers produce the same schema.
+
+PublicHistory keeps only whitelisted keys. Typed events are derived ROBOT-SIDE from consecutive observations and the
+robot's own MOVE reports. `basis`: observed (direct consequence of two observations), inferred (adds a declared
+assumption, e.g. single-resident household => a non-robot relocation was done by the resident), robot_self.
+If an object moved while unobserved, the event says `unknown` rather than inventing an actor.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+
+WITH_RESIDENT = "WITH_RESIDENT"
+FORBIDDEN_TOKENS = ("theta", "intention", "commit", "durations", "pause_s", "cleanup", "variant", "future_",
+                    "memory", "habitual", "evaluator", "household_consequence", "released", "needed", "profile",
+                    "timing", "acceptable", "category", "find", "retrieve", "recover", "\"g\"", "context")
+OBS_KEYS = {"t", "tag", "tier", "human", "objects"}
+
+
+class SymbolicObserver:
+    tier = "T1-symbolic(coverage-gated truth; identity privileged)"
+
+    def __init__(self, binding) -> None:
+        self.b = binding
+        self.h_cov = set(binding.observation["human_zones"])
+        self.o_cov = set(binding.observation["object_placements"])
+
+    def observe(self, t: float, world, resident_zone: str, tag: str = "obs") -> dict:
+        human = {z: ("detected" if (z == resident_zone and z in self.h_cov) else
+                     "not_detected_covered" if z in self.h_cov else "unobserved") for z in self.b.zones}
+        objs = {}
+        for o in world.objects:
+            pl = world.placement_of(o)
+            if pl == "HELD":
+                objs[o] = WITH_RESIDENT if resident_zone in self.h_cov else None
+            else:
+                objs[o] = pl if pl in self.o_cov else None
+        return {"t": round(float(t), 3), "tag": tag, "tier": self.tier, "human": human, "objects": objs}
+
+
+class PublicHistory:
+    def __init__(self, binding, household_id: str, episode_id: int) -> None:
+        self.b = binding
+        self.ids = {"household_id": household_id, "episode_id": int(episode_id)}   # bookkeeping ids, not labels
+        self.entries: list[dict] = []
+        self.events: list[dict] = []
+        self.cov = set(binding.observation["object_placements"])
+        self._pending_moves: list[dict] = []
+
+    # ------------------------------------------------------------------ appends
+    def append_observation(self, obs: dict) -> list[dict]:
+        o = {k: copy.deepcopy(v) for k, v in obs.items() if k in OBS_KEYS}
+        prev = self.entries[-1]["obs"] if self.entries else None
+        self.entries.append({"t": o["t"], "obs": o, "robot": {"action": None}})
+        new = self._derive(prev, o)
+        self.events.extend(new)
+        return new
+
+    def attach_robot(self, action: dict, report: dict | None = None) -> None:
+        r = {"action": action["action"]}
+        if action["action"] == "MOVE":
+            rep = {k: report.get(k) for k in ("target", "dest", "source", "completion", "placed", "robot_time_s")}
+            r.update(target=action["target"], dest=action["dest"], report=rep)
+            ev = {"t": self.entries[-1]["t"], "type": "robot_move", "obj": action["target"], "from": rep["source"],
+                  "to": rep["dest"], "actor": "robot_self", "basis": "robot_self", "completion": rep["completion"]}
+            self.events.append(ev)
+            if rep.get("placed"):
+                self._pending_moves.append(ev)
+        self.entries[-1]["robot"] = r
+
+    # ------------------------------------------------------------------ typed events
+    def _derive(self, prev: dict | None, cur: dict) -> list[dict]:
+        t, ev = cur["t"], []
+        hz = [z for z, v in cur["human"].items() if v == "detected"]
+        if prev is None:
+            for o, at in cur["objects"].items():
+                if at is not None:
+                    ev.append({"t": t, "type": "object_seen", "obj": o, "at": at, "basis": "observed"})
+            for z in hz:
+                ev.append({"t": t, "type": "resident_seen", "zone": z, "basis": "observed"})
+            return ev
+        phz = [z for z, v in prev["human"].items() if v == "detected"]
+        for z in set(hz) - set(phz):
+            ev.append({"t": t, "type": "resident_arrived", "zone": z, "basis": "observed"})
+        for z in set(phz) - set(hz):
+            ev.append({"t": t, "type": "resident_left", "zone": z, "basis": "observed"})
+        robot_moved = {e["obj"]: e for e in self._pending_moves}
+        self._pending_moves = []
+        for o, at in cur["objects"].items():
+            was = prev["objects"].get(o)
+            if at == was:
+                continue
+            if at == WITH_RESIDENT:
+                ev.append({"t": t, "type": "held_inferred", "obj": o, "from": was, "zone": hz[0] if hz else None,
+                           "basis": "inferred", "assumption": "object off-support next to the visible resident"})
+                continue
+            if was is not None and was != WITH_RESIDENT and at is not None:
+                rm = robot_moved.get(o)
+                actor = "robot_self" if (rm and rm["to"] == at) else "not_robot"
+                ev.append({"t": t, "type": "relocated", "obj": o, "from": was, "to": at, "actor": actor,
+                           "basis": "robot_self" if actor == "robot_self" else "inferred",
+                           **({} if actor == "robot_self" else {"assumption": "single-resident household"})})
+            elif was == WITH_RESIDENT and at is not None:
+                ev.append({"t": t, "type": "put_down_inferred", "obj": o, "to": at, "actor": "not_robot",
+                           "basis": "inferred", "assumption": "single-resident household"})
+            elif at is not None:
+                ev.append({"t": t, "type": "appeared", "obj": o, "at": at, "basis": "observed", "actor": "unknown"})
+            elif was is not None:
+                ev.append({"t": t, "type": "disappeared", "obj": o, "from": was, "basis": "observed",
+                           "actor": "robot_self" if o in robot_moved else "unknown"})
+        return ev
+
+    # ------------------------------------------------------------------ checks / io
+    def validate(self) -> list[str]:
+        bad = []
+        blob = json.dumps({"entries": self.entries, "events": self.events})
+        for tok in FORBIDDEN_TOKENS:
+            if tok in blob:
+                bad.append(f"forbidden token {tok!r}")
+        for e in self.entries:
+            if set(e["obs"]) - OBS_KEYS:
+                bad.append(f"t={e['t']}: unexpected keys {sorted(set(e['obs']) - OBS_KEYS)}")
+        return bad
+
+    def to_jsonl(self) -> str:
+        return "\n".join(json.dumps(e) for e in self.entries) + "\n"
