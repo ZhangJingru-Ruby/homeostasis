@@ -79,6 +79,61 @@ def make_world(meta):
     return ShelfWorld(b, meta["objects"], meta["seed"]), b
 
 
+SHELF3D_CAM_V2 = {"eye": (-1.9, -1.0, 2.4), "target": (0.5, 1.4, 0.3), "fov": 58}     # chosen from 3 candidates
+PRPL_COUNTER_CAM = {"eye": (0.9, -0.2, 2.9), "target": (0.25, 1.4, 0.7), "fov": 55}   # chosen from 5 candidates
+PRPL_COUNTER_CLOSEUPS = {"prep counter (workspace)": {"eye": (0.12, 0.95, 1.35), "target": (0.12, 1.6, 0.83), "fov": 55},
+                         "side counter (storage)": {"eye": (0.48, 0.95, 1.35), "target": (0.48, 1.6, 0.83), "fov": 55}}
+OBJ_COLOR = {"spice": (255, 140, 40), "bowl": (70, 150, 255), "book": (230, 70, 70), "mug": (90, 210, 120)}
+
+
+def recolour(world, meta):
+    """Visualization-only: distinct colour per household object proxy (render process only; never in an episode)."""
+    import pybullet as p
+    out = {}
+    for o, cube in (meta.get("cube_of") or {}).items():
+        col = OBJ_COLOR.get(o, (200, 200, 200))
+        bid = world.inner._object_name_to_pybullet_id(cube)
+        p.changeVisualShape(bid, -1, rgbaColor=[c / 255 for c in col] + [1.0], physicsClientId=world.cid)
+        out[o] = (cube, col)
+    return out
+
+
+def labels(img, VP, size, world, objmap, ox=0, oy=0, scale=1.0, fsize=22):
+    """Project 3D anchor points (objects, resident proxy, robot base) into the scene image and draw tags."""
+    import pybullet as p
+    d = ImageDraw.Draw(img)
+    w, h = size
+    pts = []
+    for o, (cube, col) in objmap.items():
+        pos, _ = p.getBasePositionAndOrientation(world.inner._object_name_to_pybullet_id(cube), physicsClientId=world.cid)
+        pts.append((o, np.array(pos) + [0, 0, 0.06], col))
+    pp, _ = p.getBasePositionAndOrientation(world.proxy.body, physicsClientId=world.cid)
+    pts.append(("resident", np.array(pp) + [0, 0, 0.95], (240, 240, 240)))
+    b = world.inner.robot.get_base()
+    pts.append(("robot", np.array([b.x, b.y, 1.15]), ROBOT_C))
+    placed = []
+    for name, X, col in pts:
+        c = VP @ np.array([*X, 1.0])
+        if c[3] <= 1e-6:
+            continue
+        nx, ny = c[0] / c[3], c[1] / c[3]
+        if abs(nx) > 1.05 or abs(ny) > 1.05:
+            continue
+        x, y = ox + (nx + 1) / 2 * w * scale, oy + (1 - ny) / 2 * h * scale
+        f = font(fsize, True)
+        tw = d.textlength(name, font=f)
+        bx, by = x - tw / 2 - 8, y - fsize - 26
+        for _ in range(8):                      # greedy de-overlap: lift the tag until it clears earlier tags
+            box = (bx, by, bx + tw + 16, by + fsize + 10)
+            if not any(box[0] < q[2] and q[0] < box[2] and box[1] < q[3] and q[1] < box[3] for q in placed):
+                break
+            by -= fsize + 14
+        placed.append((bx, by, bx + tw + 16, by + fsize + 10))
+        d.line([x, y, x, by + fsize + 10], fill=col, width=3)
+        d.rounded_rectangle([bx, by, bx + tw + 16, by + fsize + 10], radius=8, fill=(0, 0, 0), outline=col, width=2)
+        d.text((bx + 8, by + 3), name, font=f, fill=col)
+
+
 def apply_state(world, st, proxy_xyyaw=None, held_follow=None):
     import pybullet as p
     from pybullet_helpers.geometry import SE2Pose
@@ -96,12 +151,16 @@ def apply_state(world, st, proxy_xyyaw=None, held_follow=None):
         p.resetBasePositionAndOrientation(inner._object_name_to_pybullet_id(n), xyz, [0, 0, 0, 1], physicsClientId=cid)
 
 
-def cam(cid, c, w, h):
+def cam(cid, c, w, h, with_vp=False):
     import pybullet as p
     v = p.computeViewMatrix(list(c["eye"]), list(c["target"]), [0, 0, 1])
     pr = p.computeProjectionMatrixFOV(c["fov"], w / h, 0.05, 30)
     _, _, rgb, _, _ = p.getCameraImage(w, h, v, pr, physicsClientId=cid, renderer=p.ER_BULLET_HARDWARE_OPENGL)
-    return Image.fromarray(np.asarray(rgb, dtype=np.uint8).reshape(h, w, 4)[..., :3])
+    im = Image.fromarray(np.asarray(rgb, dtype=np.uint8).reshape(h, w, 4)[..., :3])
+    if with_vp:
+        VP = np.array(pr, dtype=float).reshape(4, 4).T @ np.array(v, dtype=float).reshape(4, 4).T
+        return im, VP
+    return im
 
 
 # ------------------------------------------------------------------ drawing helpers
@@ -150,7 +209,9 @@ def timeline(d, box, tl, t_now, compact=False):
 # ------------------------------------------------------------------ layouts
 def compose_presentation(world, meta, it, t, scene_cam, closeups, caption, badge=None):
     img = Image.new("RGB", (W, H), BG)
-    img.paste(cam(world.cid, scene_cam, 1440, 810), (0, 0))
+    sc, VP = cam(world.cid, scene_cam, 1440, 810, with_vp=True)
+    img.paste(sc, (0, 0))
+    labels(img, VP, (1440, 810), world, meta.get("_objmap", {}))
     d = ImageDraw.Draw(img)
     ys = 0
     for name, c in list(closeups.items())[:2]:
@@ -193,7 +254,9 @@ def compose_presentation(world, meta, it, t, scene_cam, closeups, caption, badge
 
 def compose_inspection(world, meta, it, t, scene_cam, views, caption, badge=None):
     img = Image.new("RGB", (W, H), BG)
-    img.paste(cam(world.cid, scene_cam, 1280, 720), (0, 0))
+    sc, VP = cam(world.cid, scene_cam, 1280, 720, with_vp=True)
+    img.paste(sc, (0, 0))
+    labels(img, VP, (1280, 720), world, meta.get("_objmap", {}), fsize=18)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle([14, 14, 300, 62], radius=10, fill=(0, 0, 0))
     txt(d, (26, 20), f"t = {t / 60:5.1f} min", 28, True)
@@ -297,12 +360,15 @@ def render(trace_path: Path, mode: str, out: Path, gif: bool = False, max_s: flo
     tr = pickle.loads(trace_path.read_bytes())
     meta = tr["meta"]
     world, b = make_world(meta)
+    meta["_objmap"] = recolour(world, meta)
     import hh2.prpl_env as PE
     import hh2.render as R
-    if meta["env"] in ("prpl", "prpl_counter"):
+    if meta["env"] == "prpl_counter":
+        scene_cam, closeups = meta.get("scene_cam") or PRPL_COUNTER_CAM, meta.get("closeups") or PRPL_COUNTER_CLOSEUPS
+    elif meta["env"] == "prpl":
         scene_cam, closeups = meta.get("scene_cam") or PE.OVERVIEW_PRPL, meta.get("closeups") or PE.CLOSEUPS_PRPL
     else:
-        scene_cam, closeups = meta.get("scene_cam") or R.OVERVIEW_SHELF3D, meta.get("closeups") or R.CLOSEUPS_SHELF3D
+        scene_cam, closeups = meta.get("scene_cam") or SHELF3D_CAM_V2, meta.get("closeups") or R.CLOSEUPS_SHELF3D
     seq = build_sequence(tr)
     out.parent.mkdir(parents=True, exist_ok=True)
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
