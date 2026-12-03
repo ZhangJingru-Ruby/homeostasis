@@ -23,7 +23,7 @@ WITH_RESIDENT = "WITH_RESIDENT"
 FORBIDDEN_TOKENS = ("theta", "intention", "commit", "durations", "pause_s", "cleanup", "variant", "future_",
                     "memory", "habitual", "evaluator", "household_consequence", "released", "needed", "profile",
                     "timing", "acceptable", "category", "find", "retrieve", "recover", "\"g\"", "context")
-OBS_KEYS = {"t", "tag", "tier", "human", "objects"}
+OBS_KEYS = {"t", "tag", "tier", "human", "objects", "object_state"}   # object_state: sensor tier only (P3 WP3)
 
 
 class SymbolicObserver:
