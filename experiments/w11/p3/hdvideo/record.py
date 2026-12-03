@@ -27,6 +27,8 @@ sys.path[:0] = [str(HERE.parents[1] / "p2"), str(HERE.parents[2].parent / "src")
 
 from demo_embodied import STATUS, Demo  # noqa: E402,F401
 
+PROG_LABEL = {"reading": "Reading", "cooking": "Interrupted Cooking", "cooking_seq": "Cooking after Reading (make room)"}
+
 
 def kin_state(world) -> dict:
     import pybullet as p
@@ -128,6 +130,14 @@ class TraceDemo(Demo):
             R.scene_with_insets, R.compose = orig_scene, orig_compose
         self.frames.clear()
         self.holds.clear()
+        if box.get("panel"):                     # label of the CURRENT activity (P2 Demo uses activity #1's variant)
+            acts = [e for e in self.res.events if e["kind"] in STATUS]
+            if acts:
+                aid = acts[-1]["activity"].split(":")[0]
+                a = next((x for x in self.it["activities"] if x["id"] == aid), None)
+                if a:
+                    box["panel"]["activity"] = (f"{PROG_LABEL.get(a['program'], a['program'])} "
+                                                f"({a['params'].get('variant', '')})")
         self._panel_cache, self._tl_cache = box.get("panel"), box.get("tl")
         self._flush_motion("robot moving")
         for it in self.items:
