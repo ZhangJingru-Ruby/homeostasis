@@ -71,7 +71,7 @@ def reading(r, act: str, v: dict):
             r._set_commit(act, "mug", "in_use")
         r._event(act, "resume", "back to reading with the mug")
     r._event(act, "step", "take book again")
-    how = yield from r.acquire(act, "book")          # expected on the worktop where it was parked
+    how = yield from r.acquire(act, "book", ctx="RESUME")   # expected on the worktop where it was parked
     if how == "not_found":
         yield from _abandon(r, act, "book not found on return")
         return
@@ -81,7 +81,7 @@ def reading(r, act: str, v: dict):
     if variant == "mug":           # read, then drink: the mug is needed again (object-specific requirement)
         yield from r.use(act, v["read2_s"] / 2, ["book"], "read2a")
         r._event(act, "step", "drink from mug")
-        how_m = yield from r.acquire(act, "mug")
+        how_m = yield from r.acquire(act, "mug", ctx="RESUME")
         if how_m != "not_found":
             yield from r.go(WZ, "retrieve" if how_m == "searched" else "activity", act)
             yield from r.use(act, 30.0, ["mug"], "drink (declared 30 s)")
@@ -127,7 +127,7 @@ def cooking(r, act: str, v: dict):
         r._event(act, "step", "needs spice again")
         for o in ("spice", "bowl"):
             r._set_commit(act, o, "held")
-            how = yield from r.acquire(act, o)
+            how = yield from r.acquire(act, o, ctx="RESUME")
             if how == "not_found":
                 yield from _abandon(r, act, f"{o} not found on return")
                 return
@@ -139,7 +139,7 @@ def cooking(r, act: str, v: dict):
     else:
         r._event(act, "step", "knead: needs bowl + clear PREP")
         r._set_commit(act, "bowl", "held")
-        how = yield from r.acquire(act, "bowl")
+        how = yield from r.acquire(act, "bowl", ctx="RESUME")
         if how == "not_found":
             yield from _abandon(r, act, "bowl not found on return")
             return
@@ -156,4 +156,53 @@ def cooking(r, act: str, v: dict):
     yield from r.go(AW, "activity", act)
 
 
-PROGRAMS = {"reading": reading, "cooking": cooking}
+def tea(r, act: str, v: dict):
+    """W11 P4 WP3 extension (kitchen): fetch mug + tea tin (START accesses), scoop at the prep counter, release the
+    tin, steep away with the mug parked (still needed), return (RESUME access to the mug), drink, leave the mug on the
+    counter. Variant `forget`: the resident does not come back (abandon). Requirements: objects mug + tin; workspace
+    WORKTOP role; no clear region. Added with: this function, one registry entry, one REQUIREMENTS entry, one
+    [timing.*.programs.tea] block per timing habit (generic draw in profile.draw_intentions)."""
+    WS, WZ, AW = (r.b.roles[k] for k in ("workspace", "workspace_zone", "away_zone"))
+    SP, SQ, SS = (r.b.roles[k] for k in ("slot_park", "slot_prep", "slot_side"))
+    r._event(act, "start", v["variant"])
+    r._event(act, "step", "fetch mug + tin")
+    hows = {}
+    for o in ("mug", "tin"):
+        r._set_commit(act, o, "held")
+        hows[o] = yield from r.acquire(act, o)
+        if hows[o] == "not_found":
+            yield from _abandon(r, act, f"{o} not found")
+            return
+    yield from r.go(WZ, "retrieve" if "searched" in hows.values() else "activity", act)
+    yield from r.put("mug", WS, "activity", act, slot=SQ)
+    yield from r.put("tin", WS, "activity", act, slot=SS)
+    r._set_commit(act, "mug", "in_use")
+    r._set_commit(act, "tin", "in_use")
+    r._event(act, "step", "scoop tea")
+    yield from r.use(act, v["scoop_s"], ["mug", "tin"], "scoop")
+    r._set_commit(act, "tin", "released")
+    r._set_commit(act, "mug", "parked_needed")
+    r._event(act, "suspend", "tea steeping")
+    yield from r.go(AW, "activity", act)
+    yield from r.wait(v["steep_s"], "steep", act)
+    if v["variant"] == "forget":
+        r._event(act, "abandon", "forgot the tea")
+        return
+    r._event(act, "resume", "back for the tea")
+    yield from r.go(WZ, "activity", act)
+    r._set_commit(act, "mug", "held")
+    how = yield from r.acquire(act, "mug", ctx="RESUME")
+    if how == "not_found":
+        yield from _abandon(r, act, "mug not found on return")
+        return
+    yield from r.go(WZ, "retrieve" if how == "searched" else "activity", act)
+    r._event(act, "step", "drink")
+    yield from r.use(act, v["drink_s"], ["mug"], "drink")
+    yield from r.put("mug", WS, "activity", act, slot=SP)
+    r._event(act, "complete", "tea done")
+    yield from r.go(AW, "activity", act)
+
+
+REQUIREMENTS["tea"] = {"objects": ["mug", "tin"], "workspace": "WORKTOP", "clear_region": None,
+                       "variants": ["steep_return", "forget"]}
+PROGRAMS = {"reading": reading, "cooking": cooking, "tea": tea}

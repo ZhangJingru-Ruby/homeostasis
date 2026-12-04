@@ -93,6 +93,15 @@ def draw_intentions(p: HouseholdProfile, rng: np.random.Generator, program: str 
         fut = "A" if rng.random() < tm["future_A_prob"] else "B"
         params = {"variant": f"future_{fut}", "cook1_s": _u(rng, tm["cook1_min"]),
                   "away_s": _u(rng, tm["cook_away_min"]), "cook2_s": _u(rng, tm["cook2_min"])}
+    elif program in tm.get("programs", {}):
+        # P4 WP3 generic declared program parameters: variants {name: weight}; every `<x>_min` range -> `<x>_s`
+        spec = tm["programs"][program]
+        vn = sorted(spec["variants"])
+        vw = np.array([spec["variants"][k] for k in vn], dtype=float)
+        params = {"variant": vn[int(rng.choice(len(vn), p=vw / vw.sum()))]}
+        for k in sorted(spec):
+            if k.endswith("_min"):
+                params[k[:-4] + "_s"] = _u(rng, spec[k])
     else:
         raise ValueError(program)
     cleanup = {"do": bool(rng.random() < tm["cleanup_prob"]), "delay_s": _u(rng, tm["cleanup_delay_min"])}

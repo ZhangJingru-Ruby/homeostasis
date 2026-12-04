@@ -32,39 +32,66 @@ from .profile import draw_intentions, rng_streams
 from .resident import Resident, TimeModel
 
 
+def search_rng(household: str, seed: int):
+    """Separate seeded stream for the resident's stochastic fallback search (P4 WP3); the four p2-v1 streams are
+    untouched."""
+    import hashlib
+
+    import numpy as np
+    h = int(hashlib.sha256(f"search|{household}".encode()).hexdigest()[:8], 16)
+    return np.random.default_rng(np.random.SeedSequence([int(seed), h, 7]))
+
+
 def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: int = 0, observer=None,
                 intentions: dict | None = None, awareness: str = "unaware", tm: TimeModel | None = None,
                 out: Path | None = None, hooks: dict | None = None, cleanup_reaction: str = "search",
-                ledger=None, post_move_observation: bool = False, horizon_audit: bool = False) -> dict:
+                ledger=None, post_move_observation: bool = False, horizon_audit: bool = False,
+                resident_kw: dict | None = None, setup_world: bool = True, feedback=None, fb_evidence=None,
+                move_guard=None, stream_seed: int | None = None, prev_obs: dict | None = None) -> dict:
+    """P4 options (defaults = p2-v1 unchanged): resident_kw -> Resident (search_model, search_cfg, trace_chains,
+    witness_rule, memory, zone); setup_world=False keeps the world as it is (continuous deployment, WP5); feedback =
+    resident-side FeedbackModel (WP4; messages are delivered into PublicHistory at the next robot epoch); fb_evidence =
+    robot-side reference accumulator fed the same public events; move_guard(t, action) -> None | reason blocks a MOVE
+    (observation phase, WP5) and records it."""
     check_seed(seed)
     t_wall = time.time()
     hooks = hooks or {}
-    streams = rng_streams(profile.hid, seed)
+    streams = rng_streams(profile.hid, seed if stream_seed is None else stream_seed)   # stream_seed: WP5 day streams
     it = intentions or draw_intentions(profile, streams["intentions"])
     tm = tm or TimeModel.from_dict(profile.time_model)
     observer = observer or SymbolicObserver(binding)
     T, dt = profile.horizon_s, profile.robot_epoch_s
-    world.setup({o: v for o, v in profile.reset.items() if o in world.objects}, t=0.0)
+    if setup_world:
+        world.setup({o: v for o, v in profile.reset.items() if o in world.objects}, t=0.0)
+    rkw = dict(resident_kw or {})
+    if rkw.get("search_cfg", {}).get("fallback") == "random" and "search_rng" not in rkw:
+        rkw["search_rng"] = search_rng(profile.hid, seed if stream_seed is None else stream_seed)
+    if feedback is not None:
+        feedback.begin_episode(profile.hid, seed if stream_seed is None else stream_seed, episode_id)
+        rkw["feedback"] = feedback
     res = Resident(profile, it, world, binding, tm, awareness, rng=streams["resident_outcomes"],
-                   cleanup_reaction=cleanup_reaction)
+                   cleanup_reaction=cleanup_reaction, **rkw)
     world.set_resident_zone(res.zone, 0.0)
     rec = BurdenRecorder(profile, world, res)
     res.listeners = [rec.snap]
     rec.snap(0.0)
     if hasattr(policy, "resident"):     # privileged oracle only
         policy.resident, policy.profile = res, profile
-    hist = PublicHistory(binding, profile.hid, episode_id)
+    hist = PublicHistory(binding, profile.hid, episode_id, prev_obs=prev_obs)
     if hooks.get("created"):
         hooks["created"](res, rec, hist)
     if belief is not None:
         belief.begin_episode(episode_id)
     if ledger is not None:
         ledger.begin_episode(episode_id)
-    moves, decisions, n_ev = [], [], 0
+    moves, decisions, n_ev, blocked = [], [], 0, []
     t = 0.0
     while t <= T + 1e-9:
         res.advance_to(t)
         rec.snap(t)
+        if feedback is not None:
+            for msg in feedback.deliver(t):
+                hist.append_feedback(msg)
         obs = observer.observe(t, world, res.zone)
         hist.append_observation(obs)
         new = hist.events[n_ev:]
@@ -73,7 +100,14 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
             belief.ingest(new, obs)
         if ledger is not None:
             ledger.ingest(new, obs)
+        if fb_evidence is not None:
+            fb_evidence.ingest(new)
         a = policy.act(hist, belief)
+        if move_guard is not None and a["action"] == "MOVE":
+            why = move_guard(t, a)
+            if why:
+                blocked.append({"t": t, "blocked": {k: a.get(k) for k in ("target", "dest", "why")}, "reason": why})
+                a = {"action": "WAIT", "why": f"blocked: {why}"}
         decisions.append({"t": t, **{k: a.get(k) for k in ("action", "target", "dest", "why")}})
         if hooks.get("decision"):
             hooks["decision"](t, obs, a)
@@ -123,6 +157,10 @@ def run_episode(profile, binding, world, policy, belief, seed: int, episode_id: 
         out_d["intervals"] = {"summary": ledger.summary(), "records": ledger.records()}
     if horizon_audit:
         out_d["horizon"] = horizon_in_progress(res, T)
+    if resident_kw or feedback is not None or not setup_world or move_guard is not None:
+        out_d["p4"] = {"resident_kw": {k: v for k, v in (resident_kw or {}).items() if k not in ("memory", "zone")},
+                       "setup_world": setup_world, "blocked_moves": blocked,
+                       "feedback": feedback.summary() if feedback is not None else None}
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
         (out / "summary.json").write_text(json.dumps(out_d, indent=1, default=str))

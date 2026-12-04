@@ -1,0 +1,80 @@
+# W11 Phase IV households for the kitchen binding prpl_kitchen_p4 (SYMBOLIC tier). PRIVATE: resident + evaluator only.
+# Timing blocks = households_prpl_p3_counter (unchanged values) + a declared [timing.*.programs.tea] block (P4 WP3
+# activity extension). Placement blocks are NEW (kitchen vocabulary, D1): A "stores it away" (side counter = nearby
+# open storage), B "keeps it handy" (resting region accepted; side counter also acceptable; habitual = resting region).
+# S0 = everything on the side counter: identical for all households and acceptable to all (no init-convention leak).
+# Profiles are authored TOML configurations, NOT a learned human database. Timing A/B jointly change pause duration,
+# resumption, future requirements and cleanup; placement A/B also change clearing -> not independent causal factors.
+version = "households_kitchen_p4_v1"
+objects = ["spice", "bowl", "mug", "tin"]
+object_labels = { spice = "spice jar (cube proxy)", bowl = "bowl (cube proxy)", mug = "mug (cube proxy)", tin = "tea tin (cube proxy)" }
+horizon_s = 4800
+robot_epoch_s = 60
+start_zone = "AWAY"
+
+[reset]
+spice = ["SIDE_COUNTER", "a"]
+bowl = ["SIDE_COUNTER", "b"]
+mug = ["SIDE_COUNTER", "c"]
+tin = ["DRAWER", "a"]
+
+[time_model]
+v_walk_mps = 1.0
+t_inspect_s = 4.0
+t_take_s = 3.0
+t_put_s = 3.0
+source = "declared simulated assumptions (p2-v1); no published calibration used"
+
+[timing.A]
+onset_min = [1, 6]
+read_min = [6, 14]
+interrupt_prob = 0.8
+mug_prob = 0.4
+pause_min = [3, 8]
+resume_prob = 0.9
+cook1_min = [4, 8]
+cook_away_min = [3, 8]
+future_A_prob = 0.7
+cook2_min = [4, 8]
+cleanup_prob = 0.9
+cleanup_delay_min = [2, 6]
+repertoire = { cooking = 1.0 }
+programs.tea = { variants = { steep_return = 0.9, forget = 0.1 }, scoop_min = [0.5, 1.0], steep_min = [3, 6], drink_min = [3, 8] }
+
+[timing.B]
+onset_min = [1, 6]
+read_min = [6, 14]
+interrupt_prob = 0.8
+mug_prob = 0.4
+pause_min = [12, 25]
+resume_prob = 0.4
+cook1_min = [4, 8]
+cook_away_min = [12, 25]
+future_A_prob = 0.3
+cook2_min = [4, 8]
+cleanup_prob = 0.5
+cleanup_delay_min = [5, 15]
+repertoire = { cooking = 1.0 }
+programs.tea = { variants = { steep_return = 0.6, forget = 0.4 }, scoop_min = [0.5, 1.0], steep_min = [8, 20], drink_min = [3, 8] }
+
+[placement.A]   # stores things away: side counter only
+clear_to = "theta"
+correct_prob = 0.8
+theta.spice = { default = ["SIDE_COUNTER"] }
+theta.bowl = { default = ["SIDE_COUNTER"] }
+theta.mug = { default = ["SIDE_COUNTER"] }
+theta.tin = { default = ["DRAWER"] }
+
+[placement.B]   # keeps things handy: resting region habitual, side counter also acceptable
+clear_to = "aside"
+correct_prob = 0.8
+theta.spice = { default = ["COUNTER_RIGHT", "SIDE_COUNTER"] }
+theta.bowl = { default = ["COUNTER_RIGHT", "COUNTER_LEFT", "SIDE_COUNTER"] }
+theta.mug = { default = ["COUNTER_RIGHT", "SIDE_COUNTER"] }
+theta.tin = { default = ["DRAWER", "COUNTER_RIGHT"] }
+
+[households]
+K_AA = { timing = "A", placement = "A" }
+K_AB = { timing = "A", placement = "B" }
+K_BA = { timing = "B", placement = "A" }
+K_BB = { timing = "B", placement = "B" }

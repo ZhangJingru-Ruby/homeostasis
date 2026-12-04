@@ -77,8 +77,11 @@ class SymbolicObserver:
 
 
 class PublicHistory:
-    def __init__(self, binding, household_id: str, episode_id: int) -> None:
+    def __init__(self, binding, household_id: str, episode_id: int, prev_obs: dict | None = None) -> None:
+        """prev_obs (P4 WP5, continuous deployment): the robot's own last observation of the previous session; the
+        first observation of this session is differenced against it (default None = legacy first-observation events)."""
         self.b = binding
+        self._carry_prev = prev_obs
         self.ids = {"household_id": household_id, "episode_id": int(episode_id)}   # bookkeeping ids, not labels
         self.entries: list[dict] = []
         self.events: list[dict] = []
@@ -88,7 +91,7 @@ class PublicHistory:
     # ------------------------------------------------------------------ appends
     def append_observation(self, obs: dict) -> list[dict]:
         o = {k: copy.deepcopy(v) for k, v in obs.items() if k in OBS_KEYS}
-        prev = self.entries[-1]["obs"] if self.entries else None
+        prev = self.entries[-1]["obs"] if self.entries else self._carry_prev
         self.entries.append({"t": o["t"], "obs": o, "robot": {"action": None}})
         new = self._derive(prev, o)
         self.events.extend(new)
@@ -105,6 +108,16 @@ class PublicHistory:
             if rep.get("placed"):
                 self._pending_moves.append(ev)
         self.entries[-1]["robot"] = r
+
+    def append_feedback(self, msg: dict) -> dict:
+        """P4 WP4: explicit resident-initiated feedback as a typed public event (whitelisted keys only). It is evidence
+        of what the resident SAID (basis explicit), not of their private state; it is kept apart from implicit
+        observation-derived events (basis observed / inferred)."""
+        ev = {"t": msg["t_delivered"], "type": "resident_feedback", "obj": msg["obj"], "says": msg["says"],
+              "placement": msg.get("placement"), "about_move_t": msg.get("about_move_t"), "t_said": msg["t_said"],
+              "source": "resident_initiated", "basis": "explicit", "delivery": "delivered", "protocol": msg["protocol"]}
+        self.events.append(ev)
+        return ev
 
     # ------------------------------------------------------------------ typed events
     def _derive(self, prev: dict | None, cur: dict) -> list[dict]:

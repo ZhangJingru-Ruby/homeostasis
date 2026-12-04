@@ -1,0 +1,71 @@
+# W11 Phase IV SceneBinding "kitchen workspace with nearby storage" (D1), SYMBOLIC tier (T1) unless stated.
+# Geometry DECLARED from the actual PrplLab3D fixtures (P4 WP1.A AABB audit, experiments/P4/WP1): wall-run countertop
+# Cabinet1.003 x in [-0.19, 0.72], y in [1.39, 2.02], top 0.828 m; sink unit x in [0.72, 1.64]; second countertop
+# (Countertop1) x in [1.64, 2.25], top 0.83 m. Region status (see WP1 region table):
+#   COUNTER_LEFT   prep region (resident workspace)       planner-supported + strictly verified (P3 WP1, CounterPick)
+#   COUNTER_RIGHT  temporary accessible resting region    planner-supported + strictly verified (P3 WP1)
+#   SIDE_COUNTER   nearby open storage right of the sink  geometric only in the embodied tier (no verified MOVE);
+#                  robot destination in the SYMBOLIC tier only (WHERE comparisons are symbolic, GO WP6 fallback)
+#   DRAWER         closed storage under the prep counter  geometric; resident-only (no drawer skill)
+version = "prpl_kitchen_p4_v1"
+env = "kinder/PrplLab3D-o2-v0 (geometry source); symbolic execution"
+object_half_extents = [0.05, 0.025, 0.025]
+
+[roles]
+workspace = "COUNTER_LEFT"
+workspace_zone = "COUNTER_FRONT"
+away_zone = "AWAY"
+prep_region = "COUNTER_PREP"
+
+[zones]
+COUNTER_FRONT = [0.15, 1.02, 1.5707963267948966]
+SIDE_FRONT = [1.95, 1.00, 1.5707963267948966]
+AWAY = [2.6, -2.6, 0.0]
+
+[routes]
+"COUNTER_FRONT|AWAY" = [[0.15, 1.02], [1.4, 0.4], [2.6, -2.6]]
+"COUNTER_FRONT|SIDE_FRONT" = [[0.15, 1.02], [1.95, 1.00]]
+"SIDE_FRONT|AWAY" = [[1.95, 1.00], [1.4, 0.4], [2.6, -2.6]]
+
+[placements.COUNTER_LEFT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [-0.05, 0.30, 1.40, 1.80]
+z_top = 0.8276
+slots = { park = [0.03, 1.60], prep = [0.16, 1.60], side = [0.26, 1.60] }
+
+[placements.COUNTER_RIGHT]
+zone = "COUNTER_FRONT"
+kind = "shelf"
+rect = [0.30, 0.65, 1.40, 1.80]
+z_top = 0.8276
+slots = { a = [0.55, 1.60], b = [0.41, 1.60] }
+
+[placements.SIDE_COUNTER]
+zone = "SIDE_FRONT"
+kind = "shelf"
+rect = [1.70, 2.20, 1.40, 1.80]
+z_top = 0.83
+slots = { a = [1.78, 1.60], b = [1.92, 1.60], c = [2.06, 1.60] }
+
+[placements.DRAWER]
+zone = "COUNTER_FRONT"
+kind = "drawer"
+rect = [-0.15, 0.70, 1.40, 1.95]
+z_top = 0.49
+slots = { a = [0.10, 1.65], b = [0.30, 1.65], c = [0.50, 1.65] }
+
+[clear_regions.COUNTER_PREP]
+placement = "COUNTER_LEFT"
+rect = [0.10, 0.22, 1.50, 1.70]
+
+[robot]
+sources = ["COUNTER_LEFT"]
+destinations = ["COUNTER_RIGHT", "SIDE_COUNTER"]
+default_where = "COUNTER_RIGHT"
+symbolic_move_s = 60.0
+
+[observation]   # SYMBOLIC coverage declaration for this binding (WP1 recommendation: elevated external view covers
+human_zones = ["COUNTER_FRONT", "SIDE_FRONT"]          # the counter run; drawer interior is never observed)
+object_placements = ["COUNTER_LEFT", "COUNTER_RIGHT", "SIDE_COUNTER"]
+slot_coverage = "declared"
