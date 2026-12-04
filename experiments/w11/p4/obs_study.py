@@ -335,6 +335,9 @@ def levels(ev: dict, rows: list[dict], pub: list[dict], b) -> dict:
     before = [r for r in rows if r["t"] <= ev["t0"]]
     after = [r for r in rows if r["t"] >= ev["t1"]]
     info = geo
+    if not info and before and after and o is None:          # leave: person seen before, workspace zone empty after
+        info = before[-1]["eval_px"].get("resident", 0) >= TAU_PERSON_PX and \
+            after[0]["truth"]["zone"] != b.roles["workspace_zone"]
     if not info and before and after and o is not None:
         a, c = before[-1], after[0]
         changed = a["truth"]["objects"].get(o) != c["truth"]["objects"].get(o)

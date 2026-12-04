@@ -44,19 +44,19 @@ A = {
                                  "ledger → BilevelPlanningAgent + CounterPick → strict MOVE", limits="privileged: "
                                  "background calibration, S0 identity, declared geometry; strict scoring on truth",
                                  playback="still"),
-    "V6_sensor_prpl_clip.mp4": dict(source="pipeline card + wp2/sens_distinct H_AA future_B ProbeMove s100 trace (14–44 s)",
+    "V6_sensor_prpl_clip.mp4": dict(source="pipeline card + runs/wp2/sens_distinct_cont_v1/sensor/prpl_counter_H_AA_cooking-future_B_ProbeMove_s100/trace.pkl (14–44 s); rendered from the identity-continuity v1 run; the final v2.2 run reproduces the same MOVE epoch, strict outcome, C_H and M_h (15/15 rows identical)",
                                     seed=100, tier="T3-prpl-sg sensor-derived (distinct appearance)",
                                     claim="sensor-derived MOVE executed strictly in the hh2 cooking loop; resident "
                                           "consequence", limits="see V6 card; P3 renderer idle compression",
                                     playback="card 6 s + 30 s presentation segment"),
-    "V6_sensor_prpl_full.mp4": dict(source="pipeline card + full presentation render of the same trace", seed=100,
+    "V6_sensor_prpl_full.mp4": dict(source="pipeline card + full presentation render of the same (continuity v1) trace; outcome identical under v2.2", seed=100,
                                     tier="T3-prpl-sg", claim="complete episode", limits="as above",
                                     playback="card 8 s + full presentation (idle household time compressed, labelled)"),
     "V7_sparse_feedback_trace.png": dict(source="wp4 example trace (K_AA s140, Immediate, unaware, occasional)", seed=140,
                                          tier="T1 symbolic", claim="resident experience → explicit message → public event "
                                          "→ evidence record; implicit events kept apart", limits="candidate protocol fb-v1; "
                                          "declared probabilities", playback="still"),
-    "V9_matched_pairs_grid.mp4": dict(source="wp2 priv Never + sens_distinct ProbeMove traces, H_AA s100 futures A/B",
+    "V9_matched_pairs_grid.mp4": dict(source="runs/wp2/priv Never + runs/wp2/sens_distinct_cont_v1 ProbeMove traces, H_AA s100 futures A/B (outcomes identical under continuity v2.2)",
                                       seed=100, tier="Never: privileged run (no MOVE); MOVE: T3-prpl-sg",
                                       claim="same physical MOVE, opposite effort consequence (future A −7.0 s, B +2.0 s)",
                                       limits="quadrants not time-synchronised (independent idle compression, stated in the "

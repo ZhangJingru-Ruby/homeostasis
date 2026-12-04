@@ -10,8 +10,21 @@ CONFIGS = ["O0", "O1", "O2", "O3", "O3-5s", "O4"]
 
 
 def table(runs: Path, ap: str):
-    sm = [json.loads(f.read_text())["summary"] for f in sorted((runs / f"tl_{ap}").glob("timeline_*.json"))
-          if f.name != "timeline_summary.json"]
+    sm = []
+    for f in sorted((runs / f"tl_{ap}").glob("timeline_*.json")):
+        if f.name == "timeline_summary.json":
+            continue
+        d = json.loads(f.read_text())
+        for c, v in d["summary"]["configs"].items():     # leave-event 'informative' fix applied post hoc (same rule as
+            rows = d["runs"][c]["rows"]                   # obs_study.levels after 2026-12-04 23:50 CST)
+            for e in v["events"]:
+                if e["type"] == "leave" and not e["informative"]:
+                    bef = [r for r in rows if r["t"] <= e["t0"]]
+                    aft = [r for r in rows if r["t"] >= e["t1"]]
+                    if bef and aft and bef[-1]["eval_px"].get("resident", 0) >= 500 and aft[0]["truth"]["zone"] != "COUNTER_FRONT":
+                        e["informative"] = True
+                        v["events_by_type"]["leave"]["informative"] += 1
+        sm.append(d["summary"])
     hh = [s for s in sm if not s["trace"].startswith("micro")]
     micro = next(s for s in sm if s["trace"].startswith("micro"))
     out = {}

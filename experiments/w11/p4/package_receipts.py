@@ -54,6 +54,8 @@ def main(runs: Path, dest: Path):
                     "obs_moves_blocked": sum(x["obs_moves_blocked"] for x in rs),
                     "exe_moves_placed": sum(x["exe_moves_placed"] for x in rs),
                     "feedback_delivered": sum(x["feedback_delivered"] for x in rs),
+                    "simulated_days": sum(len(x["days"]) for x in rs),
+                    "observation_acquisitions": sum(x["observations"] for x in rs),
                     "completed_of_activities": f"{sum(x['completed'] for x in rs)}/{sum(x['activities'] for x in rs)}",
                     "days_with_carry_over": sum(x["n_days_with_carry"] for x in rs),
                     "continuity_ok": all(x["continuity_ok"] for x in rs),

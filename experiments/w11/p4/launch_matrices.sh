@@ -10,3 +10,4 @@ done
 $PY experiments/w11/p4/run_prpl_sensor_loop.py --out $R/wp2/sens_distinct --cases $C --tiers sensor --policies Never,ProbeMove --appearance distinct > $R/wp2/sens_distinct.log 2>&1 &
 $PY experiments/w11/p4/run_prpl_sensor_loop.py --out $R/wp2/sens_lookalike --cases $C --tiers sensor --policies ProbeMove --appearance lookalike > $R/wp2/sens_lookalike.log 2>&1 &
 wait
+$PY experiments/w11/p4/wp2_controls.py --out $R/wp2_controls > $R/wp2_controls.log 2>&1

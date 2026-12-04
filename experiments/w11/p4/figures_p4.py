@@ -81,6 +81,8 @@ def fig_ladder(runs: Path, out: Path):
         tl = _tl(runs, ap)
         if not tl:
             continue
+        import wp1_table
+        tab = wp1_table.table(runs, ap)                   # leave-informative fix applied
         hh = [s for s in tl if not s["trace"].startswith("micro")]
         agg = {c: defaultdict(float) for c in CONFIGS}
         for s in hh:
@@ -93,13 +95,10 @@ def fig_ladder(runs: Path, out: Path):
                     a["rest"] += o["resting_captures"]
                     a["ocorr"] += o["detected_correct"]
                     a["owrong"] += o["detected_wrong"]
-                for ty, e in v["events_by_type"].items():
-                    if ty == "use":
-                        continue
-                    a["ev"] += e["n"]
-                    a["egeo"] += e["geometric"]
-                    a["einf"] += e["informative"]
-                    a["erec"] += e["recognised"]
+
+        for c in CONFIGS:
+            e = tab[c]["events_nonuse"]
+            agg[c]["ev"], agg[c]["egeo"], agg[c]["einf"], agg[c]["erec"] = e["n"], e["geometric"], e["informative"], e["recognised"]
         fig, ax = plt.subplots(figsize=(17, 7))
         bars = [("person visible", "pgeo", "pres"), ("person detected", "pdet", "pres"),
                 ("object identified", "ocorr", "rest"), ("event geometric", "egeo", "ev"),
@@ -121,7 +120,7 @@ def fig_ladder(runs: Path, out: Path):
         ax.set_title(f"Observability ladder, replay of 4 hh2 Interrupted-Cooking traces ({ap} objects; {n_ev} "
                      "non-use events; 'use' has no implemented recogniser)\nperson visibility ≠ person detection ≠ "
                      "object identity ≠ event recognition", loc="left", fontsize=14, color=INK2)
-        ax.legend(ncol=3, frameon=False, fontsize=12, loc="upper right")
+        ax.legend(ncol=6, frameon=False, fontsize=11.5, loc="upper center", bbox_to_anchor=(0.5, -0.07))
         save(fig, out, f"figP4_2_observability_ladder_{ap}.png")
         # cost
         cost = {c: defaultdict(float) for c in CONFIGS}
