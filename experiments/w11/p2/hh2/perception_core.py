@@ -55,6 +55,8 @@ class TimedTracker(SemanticTracker):
         self.cont_s, self.version = float(cont_s), version
         self.extend, self.consistency = version == "v1", version == "v2"
         self.household = set(seeds)
+        self.REST_M = 0.05
+        self.placement_fn = None                    # set by PerceptionCore: sensed placement of an instance position
         self.confirmed: set = set()
         self.n_consistency_fixes = 0
         self.last_pos_t = {o: float(t0) for o in seeds}
@@ -102,9 +104,43 @@ class TimedTracker(SemanticTracker):
         def known(a):
             return a is not None and np.all(np.isfinite(a))
         ident = {r["label"] for r in out if r["how"] in ("position", "appearance")}
+        # v2.2 (2026-12-04 23:20 CST, WP1 replay lookalike 5 s stream): an OFF-SUPPORT instance (in a hand / in the air)
+        # never consumes a household identity -- objects swap in the hand between captures. Release it first.
+        released = []
+        if self.placement_fn is not None:
+            keep = []
+            for r in out:
+                k = r["label"]
+                if r["how"] in ("position", "appearance") and k in self.household and \
+                        self.placement_fn(r["xyz"]) == "OTHER":
+                    tr.tracks[k].update({kk: snap[k][kk] for kk in ("xyz", "app", "last_seen", "status")})
+                    ident.discard(k)
+                    released.append(k)
+                    self.n_consistency_fixes += 1
+                    keep.append({**r, "label": f"offsupport:{k}", "how": "off_support",
+                                 "consistency": f"released {k} (off-support instance)"})
+                else:
+                    keep.append(r)
+            out = keep
         res = []
         for r in out:
             k = r["label"]
+            if r["how"] == "new" and released and self.placement_fn is not None and \
+                    self.placement_fn(r["xyz"]) != "OTHER":
+                a = app_of(r)
+                cands = [j for j in self.household if j not in ident and (not known(snap[j]["app"]) or
+                         (a is not None and np.abs(a - snap[j]["app"]).max() < P["app_tol"]))]
+                if len(cands) == 1:
+                    tr.tracks[cands[0]].update(xyz=np.asarray(r["xyz"], float), app=a, last_seen=tr.t, status="tracked")
+                    ident.add(cands[0])
+                    res.append({**r, "label": cands[0], "how": "appearance", "consistency": "reassigned after release"})
+                    continue
+                if len(cands) > 1:
+                    for j in cands:
+                        tr.tracks[j].update(last_seen=tr.t, status="ambiguous")
+                    res.append({**r, "label": "|".join(sorted(cands)), "how": "ambiguous",
+                                "consistency": f"ambiguous after release {sorted(cands)}"})
+                    continue
             if r["how"] not in ("position", "appearance") or k not in self.household:
                 res.append(r)
                 continue
@@ -113,6 +149,11 @@ class TimedTracker(SemanticTracker):
             if r["how"] == "position":
                 bad_app = known(snap[k]["app"]) and a is not None and np.abs(a - snap[k]["app"]).max() >= P["app_tol"]
                 comp = [j for j in others if np.linalg.norm(np.asarray(snap[j]["xyz"], float) - xyz) < P["gate_m"]]
+                # rest rule (v2.1, 2026-12-04 23:10 CST): an object at rest does not move by itself; a position match that
+                # moved more than REST_M (above the viewpoint-dependent centroid bias) was manipulated -> appearance only
+                moved = np.linalg.norm(np.asarray(snap[k]["xyz"], float) - xyz) > self.REST_M
+                if moved:
+                    comp = comp + ["MOVED"]
                 if not bad_app and not comp:
                     res.append(r)
                     continue
@@ -126,6 +167,8 @@ class TimedTracker(SemanticTracker):
             # violation: candidates = household tracks not identified elsewhere whose appearance is compatible/unknown
             cands = [j for j in [k] + others if not known(snap[j]["app"]) or
                      (a is not None and np.abs(a - snap[j]["app"]).max() < P["app_tol"])]
+            if "MOVED" in comp and len(cands) == 1 and cands[0] == k and not known(snap[k]["app"]):
+                cands = [k] + [j for j in others]          # moved and nothing distinguishes it: keep all candidates
             self.n_consistency_fixes += 1
             tr.tracks[k].update({kk: snap[k][kk] for kk in ("xyz", "app", "last_seen", "status")})
             if len(cands) == 1 and cands[0] != k:
@@ -137,7 +180,7 @@ class TimedTracker(SemanticTracker):
                 tr.tracks[k].update(xyz=xyz, app=a, last_seen=tr.t, status="tracked")
                 res.append({**r, "consistency": "kept (only compatible candidate)"})
             else:
-                cs = sorted(set(cands) | ({k} if not bad_app else set()))
+                cs = sorted(set(c for c in cands if c != "MOVED") | ({k} if not bad_app else set()))
                 for j in cs:
                     tr.tracks[j].update(last_seen=tr.t, status="ambiguous")
                 res.append({**r, "label": "|".join(cs), "how": "ambiguous", "consistency": f"ambiguous {cs}"})
@@ -156,6 +199,7 @@ class PerceptionCore:
         self.objects = list(s0)
         self.tracker = TimedTracker({o: binding.resting_pose(pl, s)[:3] for o, (pl, s) in s0.items()}, cont_s=cont_s,
                                     version=tracker_version)
+        self.tracker.placement_fn = lambda xyz: sensed_placement(binding, xyz)
         self.last_detected_t = {o: 0.0 for o in s0}       # declared public S0 at t = 0
         self.last: dict = {}
         self.diag: list[dict] = []
