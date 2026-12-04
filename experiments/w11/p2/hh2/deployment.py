@@ -26,6 +26,7 @@ import json
 import numpy as np
 
 from . import check_seed
+from . import scenarios  # noqa: F401  (registers cooking_seq = make_room + Interrupted Cooking)
 from .episode import run_episode
 from .profile import draw_intentions, rng_streams
 
@@ -35,7 +36,10 @@ def day_seed(seed: int, day: int) -> int:
     return v + 2 ** 31 if 1000 <= v < 1100 else v           # never lands in the reserved evaluation partition
 
 
-DEFAULT_DAY = [{"program": "tea", "window_s": [0.0, 900.0]}, {"program": "cooking", "window_s": [3600.0, 4500.0]}]
+# cooking runs as cooking_seq (P3 WP5 candidate: make room on the worktop first) because in a continuous deployment the
+# worktop can hold leftovers from earlier days; tea makes room itself.
+DEFAULT_DAY = [{"program": "tea", "window_s": [0.0, 900.0]},
+               {"program": "cooking", "run_as": "cooking_seq", "window_s": [3600.0, 4500.0]}]
 
 
 def draw_day(profile, seed: int, day: int, schedule: list[dict]) -> dict:
@@ -47,7 +51,8 @@ def draw_day(profile, seed: int, day: int, schedule: list[dict]) -> dict:
         a = dict(it["activities"][0])
         lo, hi = slot["window_s"]
         a["onset_s"] = round(float(lo + rng.uniform(0.0, hi - lo)), 3)
-        a["id"] = f"{slot['program']}#d{day}.{k + 1}"
+        a["program"] = slot.get("run_as", slot["program"])
+        a["id"] = f"{a['program']}#d{day}.{k + 1}"
         acts.append(a)
     acts.sort(key=lambda a: a["onset_s"])
     it = {"household": profile.hid, "activities": acts, "forced": True, "day": day}
@@ -99,6 +104,16 @@ class Deployment:
             n_rec = len(res.records)
             res.advance_to(float("inf"))
             tail = res.records[n_rec:]
+            putdown = []
+            for o in list(res.holding):     # guard (declared, counted): nothing is carried across sessions while HELD
+                dest = prof.theta(o)[0]
+                q = dest if self.w.free_slot(dest) else next((x for x in self.b.placements if self.w.free_slot(x)), None)
+                if q is None:
+                    raise RuntimeError(f"no free slot anywhere for {o} at the end of day {day}")
+                self.w.resident_put(o, q, self.w.free_slot(q), res.t)
+                res.holding.remove(o)
+                res.memory[o] = q
+                putdown.append({"obj": o, "to": q})
             self.memory, self.zone = dict(res.memory), res.zone
             self.prev_obs = hist.entries[-1]["obs"] if hist.entries else self.prev_obs
             row = {"day": day, "phase": ph, "seed": seed, "day_seed": day_seed(seed, day), "intentions_sha": it["sha"],
@@ -114,6 +129,7 @@ class Deployment:
                    "holding_at_end": list(res.holding), "history_problems": r["history_problems"],
                    "tail_after_T": {"n_actions": len(tail), "s": round(sum(x["duration_s"] for x in tail), 3),
                                     "categories": sorted({x["category"] for x in tail})},
+                   "end_of_day_putdown_guard": putdown,
                    "unfinished_at_T": [a for a, c in r["completion"].items() if c["status"].startswith("incomplete")],
                    "episode": {k: v for k, v in r.items() if k != "_objects"}}
             self.days.append(row)

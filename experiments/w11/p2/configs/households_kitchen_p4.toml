@@ -5,7 +5,7 @@
 # S0 = everything on the side counter: identical for all households and acceptable to all (no init-convention leak).
 # Profiles are authored TOML configurations, NOT a learned human database. Timing A/B jointly change pause duration,
 # resumption, future requirements and cleanup; placement A/B also change clearing -> not independent causal factors.
-version = "households_kitchen_p4_v1"
+version = "households_kitchen_p4_v1.1"  # v1.1 2026-12-04: B mug habitual = SIDE_COUNTER (capacity-feasible)
 objects = ["spice", "bowl", "mug", "tin"]
 object_labels = { spice = "spice jar (cube proxy)", bowl = "bowl (cube proxy)", mug = "mug (cube proxy)", tin = "tea tin (cube proxy)" }
 horizon_s = 4800
@@ -70,7 +70,7 @@ clear_to = "aside"
 correct_prob = 0.8
 theta.spice = { default = ["COUNTER_RIGHT", "SIDE_COUNTER"] }
 theta.bowl = { default = ["COUNTER_RIGHT", "COUNTER_LEFT", "SIDE_COUNTER"] }
-theta.mug = { default = ["COUNTER_RIGHT", "SIDE_COUNTER"] }
+theta.mug = { default = ["SIDE_COUNTER", "COUNTER_RIGHT"] }   # v1.1: capacity fix (COUNTER_RIGHT has 2 slots: spice + bowl)
 theta.tin = { default = ["DRAWER", "COUNTER_RIGHT"] }
 
 [households]

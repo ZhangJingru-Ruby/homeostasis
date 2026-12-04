@@ -69,7 +69,8 @@ class FeedbackModel:
         for m in reversed(res.mem_log):
             if m["obj"] == obj and m["source"] in ("own_action", "witnessed", "informed") and m["value"] not in (None, "HELD"):
                 return m["value"]
-        return res.p.reset.get(obj, (None,))[0]
+        m0 = getattr(res, "memory_init", {}).get(obj)       # carried own belief at session start (WP5 continuity fix)
+        return m0 if m0 not in (None, "HELD") else res.p.reset.get(obj, (None,))[0]
 
     def _offer(self, res, kind: str, obj: str, t: float, placement, about_move_t, why: str) -> None:
         opp = {"t": round(float(t), 3), "kind": kind, "obj": obj, "placement": placement, "why": why,

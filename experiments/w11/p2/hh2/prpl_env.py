@@ -97,7 +97,10 @@ class PrplWorld(WorldPort):
         k = sorted(self.held).index(obj) if obj in self.held else 0
         self._write("resident_executor", {obj: self.held_pose(zone, k)}, t)
 
-    def robot_move(self, obj: str, dest: str, t: float, frame=None) -> dict:
+    def robot_move(self, obj: str, dest: str, t: float, frame=None, plan_obs=None) -> dict:
+        """plan_obs (P4 WP2): planner input vector; None = the true observation (privileged, p2-v1 default). The
+        BilevelPlanningAgent is open-loop (plans once in reset; update() is not used for replanning), so execution
+        feedback does not re-enter the plan."""
         from kinder_bilevel_planning.agent import AgentFailure, BilevelPlanningAgent
         pa = self.pa
         why = self.capability_check(obj, dest)
@@ -113,7 +116,7 @@ class PrplWorld(WorldPort):
         agent = BilevelPlanningAgent(models, seed=self.seed, **pa.AGENT_KWARGS)
         self.obs = pa.obs_now(self.env)
         try:
-            agent.reset(self.obs, self.info)
+            agent.reset(self.obs if plan_obs is None else plan_obs, self.info)
         except BaseException as e:  # noqa: BLE001
             rep.update(completion="planning_failed", exception=f"{type(e).__name__}: {e}"[:200],
                        planning_time_s=round(time.time() - t0, 2))
@@ -181,7 +184,7 @@ class PrplCounterWorld(PrplWorld):
         from counter_skill import counter_models
         return counter_models(self.env, len(self.objects))
 
-    def robot_move(self, obj: str, dest: str, t: float, frame=None) -> dict:
+    def robot_move(self, obj: str, dest: str, t: float, frame=None, **kw) -> dict:
         others = [o for o in self.objects if o != obj]
         p0 = {o: self.pose(o)[:3] for o in others}
         maxd = {o: 0.0 for o in others}
@@ -194,7 +197,7 @@ class PrplCounterWorld(PrplWorld):
             return out
         self.env.step = step
         try:
-            rep = super().robot_move(obj, dest, t, frame=frame)
+            rep = super().robot_move(obj, dest, t, frame=frame, **kw)
         finally:
             self.env.step = orig
         if "full_move_strict" in rep:

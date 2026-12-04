@@ -103,6 +103,7 @@ class Resident:
         self.zone = zone or profile.start_zone
         self.memory: dict[str, str | None] = dict(memory) if memory is not None else \
             {o: pl for o, (pl, _) in profile.reset.items()}
+        self.memory_init = dict(self.memory)          # what the resident believed at session start (own knowledge)
         # time of the last memory update; carried memory (continuous deployment) is from an earlier session -> stale
         self.mem_t: dict[str, float] = {o: (0.0 if memory is None else -1e9) for o in self.memory}
         self.holding: list[str] = []

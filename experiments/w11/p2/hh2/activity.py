@@ -165,6 +165,8 @@ def tea(r, act: str, v: dict):
     WS, WZ, AW = (r.b.roles[k] for k in ("workspace", "workspace_zone", "away_zone"))
     SP, SQ, SS = (r.b.roles[k] for k in ("slot_park", "slot_prep", "slot_side"))
     r._event(act, "start", v["variant"])
+    from .scenarios import make_room          # leftovers on the worktop are cleared first (clear effort), as cooking_seq
+    yield from make_room(r, act, 2)
     r._event(act, "step", "fetch mug + tin")
     hows = {}
     for o in ("mug", "tin"):
