@@ -40,13 +40,23 @@ def declared_zone_volumes(binding, names, radius_m: float | None = None) -> dict
 
 
 class TimedTracker(SemanticTracker):
-    """SemanticTracker with time-based continuity (see module docstring). Wraps the frozen A4 Tracker without editing
-    it: before a step, tracks positively seen within cont_s are marked as seen at the previous tick (continuity by
-    position); after the step their true last-seen tick is restored if they were not seen now."""
+    """SemanticTracker with time-bounded continuity. Wraps the frozen A4 Tracker without editing it.
+    version "v1" (first P4 runs): continuity EXTENDED to tracks positively seen within cont_s even if missed at the
+      previous capture, and RESTRICTED (N1 fix) for tracks seen at the previous capture but longer ago than cont_s.
+    version "v2" (default since 2026-12-04 22:40 CST, after the WP1 replay showed wrong identities): no extension (A4 rule:
+      seen at the previous capture, and <= cont_s ago) + a post-hoc CONSISTENCY check on every identity A4 proposes:
+      a position match must agree with the track's known appearance and have no other unaccounted household track within
+      the gate; an appearance match must have no other unaccounted household track whose appearance is compatible or
+      unknown. Violation -> re-identify by appearance if exactly one candidate remains, else declare ambiguous."""
 
-    def __init__(self, seeds: dict, cont_s: float = 90.0, t0: float = 0.0):
+    def __init__(self, seeds: dict, cont_s: float = 90.0, t0: float = 0.0, version: str = "v2"):
         super().__init__(seeds)
-        self.cont_s = float(cont_s)
+        assert version in ("v1", "v2")
+        self.cont_s, self.version = float(cont_s), version
+        self.extend, self.consistency = version == "v1", version == "v2"
+        self.household = set(seeds)
+        self.confirmed: set = set()
+        self.n_consistency_fixes = 0
         self.last_pos_t = {o: float(t0) for o in seeds}
 
     def step_at(self, views, bgs, t: float):
@@ -55,7 +65,9 @@ class TimedTracker(SemanticTracker):
         for k, v in tr.tracks.items():
             lt = self.last_pos_t.get(k)
             fresh = lt is not None and t - lt <= self.cont_s and v.get("status") != "ambiguous"
-            if fresh and v["last_seen"] != tr.t:
+            unconfirmed_seed = k in self.household and k not in self.confirmed
+            if fresh and v["last_seen"] != tr.t and (self.extend or unconfirmed_seed):
+                # v2: only a declared S0 seed that was never confirmed keeps position continuity (<= cont_s after S0)
                 saved[k] = v["last_seen"]
                 v["last_seen"] = tr.t            # the A4 step increments t, so this reads as "seen last tick"
             elif not fresh and v["last_seen"] == tr.t:
@@ -63,25 +75,87 @@ class TimedTracker(SemanticTracker):
                 # as continuous however long ago that tick was (300 s lookalike swap -> wrong object moved).
                 saved[k] = v["last_seen"]
                 v["last_seen"] = tr.t - 10 ** 6
+        snap = {k: {kk: (vv.copy() if hasattr(vv, "copy") else vv) for kk, vv in v.items()} for k, v in tr.tracks.items()}
+        for k, old in saved.items():
+            snap[k]["last_seen"] = old
         out = self.step(views, bgs, gap=False)
+        if self.consistency:
+            out = self._consistency(out, snap)
         seen = {r["label"] for r in out if r["how"] in ("position", "appearance")}
         for k, old in saved.items():
             if k not in seen and tr.tracks[k]["last_seen"] != tr.t:
                 tr.tracks[k]["last_seen"] = old
         for k in seen:
             self.last_pos_t[k] = float(t)
+            self.confirmed.add(k)
         return out
+
+
+    def _consistency(self, out, snap):
+        P, tr = self.ct.P, self.tr
+
+        def app_of(r):
+            dets = r.get("_dets") or []
+            w = np.array([d["n_px"] for d in dets], float)
+            return np.average([d["app"] for d in dets], 0, w) if dets else None
+
+        def known(a):
+            return a is not None and np.all(np.isfinite(a))
+        ident = {r["label"] for r in out if r["how"] in ("position", "appearance")}
+        res = []
+        for r in out:
+            k = r["label"]
+            if r["how"] not in ("position", "appearance") or k not in self.household:
+                res.append(r)
+                continue
+            a, xyz = app_of(r), np.asarray(r["xyz"], float)
+            others = [j for j in self.household if j != k and j not in ident]
+            if r["how"] == "position":
+                bad_app = known(snap[k]["app"]) and a is not None and np.abs(a - snap[k]["app"]).max() >= P["app_tol"]
+                comp = [j for j in others if np.linalg.norm(np.asarray(snap[j]["xyz"], float) - xyz) < P["gate_m"]]
+                if not bad_app and not comp:
+                    res.append(r)
+                    continue
+            else:
+                comp = [j for j in others if not known(snap[j]["app"]) or
+                        (a is not None and np.abs(a - snap[j]["app"]).max() < P["app_tol"])]
+                bad_app = False
+                if not comp:
+                    res.append(r)
+                    continue
+            # violation: candidates = household tracks not identified elsewhere whose appearance is compatible/unknown
+            cands = [j for j in [k] + others if not known(snap[j]["app"]) or
+                     (a is not None and np.abs(a - snap[j]["app"]).max() < P["app_tol"])]
+            self.n_consistency_fixes += 1
+            tr.tracks[k].update({kk: snap[k][kk] for kk in ("xyz", "app", "last_seen", "status")})
+            if len(cands) == 1 and cands[0] != k:
+                j = cands[0]
+                tr.tracks[j].update(xyz=xyz, app=a, last_seen=tr.t, status="tracked")
+                res.append({**r, "label": j, "how": "appearance", "consistency": f"relabelled {k}->{j}"})
+                ident.add(j)
+            elif len(cands) == 1:
+                tr.tracks[k].update(xyz=xyz, app=a, last_seen=tr.t, status="tracked")
+                res.append({**r, "consistency": "kept (only compatible candidate)"})
+            else:
+                cs = sorted(set(cands) | ({k} if not bad_app else set()))
+                for j in cs:
+                    tr.tracks[j].update(last_seen=tr.t, status="ambiguous")
+                res.append({**r, "label": "|".join(cs), "how": "ambiguous", "consistency": f"ambiguous {cs}"})
+            ident.discard(k)
+        return res
 
 
 class PerceptionCore:
     """views of ONE capture instant -> hh2 observation schema (+ object_state, freshness, diagnostics)."""
 
-    def __init__(self, binding, s0: dict, zones: dict, bgs: dict, tier: str, cont_s: float = 90.0) -> None:
+    def __init__(self, binding, s0: dict, zones: dict, bgs: dict, tier: str, cont_s: float = 90.0,
+                 tracker_version: str = "v2") -> None:
         import human_detector as hd
         self.b, self.hd, self.zones, self.bgs, self.tier = binding, hd, zones, bgs, tier
         self.params = json.loads(A5_PARAMS.read_text())["params"]
         self.objects = list(s0)
-        self.tracker = TimedTracker({o: binding.resting_pose(pl, s)[:3] for o, (pl, s) in s0.items()}, cont_s=cont_s)
+        self.tracker = TimedTracker({o: binding.resting_pose(pl, s)[:3] for o, (pl, s) in s0.items()}, cont_s=cont_s,
+                                    version=tracker_version)
         self.last_detected_t = {o: 0.0 for o in s0}       # declared public S0 at t = 0
         self.last: dict = {}
         self.diag: list[dict] = []

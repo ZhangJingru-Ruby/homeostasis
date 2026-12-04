@@ -55,8 +55,9 @@ def strict_row(name, rep, expect):
     led = rep.get("planning_ledger") or {}
     r["ledger"] = {k: led.get(k) for k in ("excluded", "last_known_obstacles", "refusal", "occupancy")}
     r["ledger_fields"] = led.get("fields")
-    r["as_expected"] = (expect == "strict" and bool(rep.get("full_move_strict"))) or \
-                       (expect == "refusal" and not rep.get("placed") and rep.get("outcome_class", "").endswith("refusal"))
+    r["as_expected"] = "n/a (informational)" if expect == "report" else \
+        ((expect == "strict" and bool(rep.get("full_move_strict"))) or
+         (expect == "refusal" and not rep.get("placed") and rep.get("outcome_class", "").endswith("refusal")))
     return r
 
 
@@ -126,8 +127,8 @@ def main(out: Path):
     (out / "wp2_controls.json").write_text(json.dumps(rows, indent=1, default=str))
     for r in rows:
         print(r["control"], "expected", r["expect"], "->", r.get("completion"), r.get("outcome_class"),
-              "strict" if r.get("full_move_strict") else "", r.get("max_nontarget_disp_mm"), "AS_EXPECTED" if
-              r["as_expected"] else "NOT_AS_EXPECTED", r.get("ledger", {}).get("refusal") if r.get("ledger") else "")
+              "strict" if r.get("full_move_strict") else "", r.get("max_nontarget_disp_mm"), ("AS_EXPECTED" if r["as_expected"] is True else
+              r["as_expected"] if isinstance(r["as_expected"], str) else "NOT_AS_EXPECTED"), r.get("ledger", {}).get("refusal") if r.get("ledger") else "")
 
 
 if __name__ == "__main__":

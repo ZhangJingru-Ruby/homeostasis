@@ -270,8 +270,29 @@ def test_timed_tracker_continuity_bookkeeping():
         seen2.append([k for k, v in tt2.tr.tracks.items() if v["last_seen"] == tt2.tr.t - 1])
         for v in tt2.tr.tracks.values():
             v["last_seen"] = tt2.tr.t                                          # seen at this tick
-        return [{"label": "spice", "how": "position"}]
+        return [{"label": "spice", "how": "position", "xyz": [0.16, 1.6, 0.85], "_dets": []}]
     tt2.step = fake2
     tt2.step_at([], {}, 10.0)
     tt2.step_at([], {}, 400.0)        # previous tick was 390 s ago
     assert seen2 == [["spice"], []]
+
+
+def test_continuity_v2_consistency_relabel_and_ambiguity():
+    import numpy as np
+    from hh2.perception_core import TimedTracker
+    A, Bp = [0.16, 1.6, 0.85], [0.55, 1.6, 0.85]
+    orange, blue = np.array([0.6, 0.3, 0.1]), np.array([0.15, 0.3, 0.55])
+    tt = TimedTracker({"spice": A, "bowl": Bp}, version="v2")
+    tt.tr.tracks["spice"]["app"], tt.tr.tracks["bowl"]["app"] = orange.copy(), blue.copy()
+    snap = {k: {kk: (vv.copy() if hasattr(vv, "copy") else vv) for kk, vv in v.items()} for k, v in tt.tr.tracks.items()}
+    # the BOWL (blue) was put into the spice's slot between captures; A4 matched it to the spice by position
+    out = [{"label": "spice", "how": "position", "xyz": A, "_dets": [{"app": blue, "n_px": 100}]}]
+    res = tt._consistency(out, snap)
+    assert res[0]["label"] == "bowl" and res[0]["how"] == "appearance"
+    # lookalikes: an appearance match while another unaccounted lookalike track exists -> ambiguous
+    tt2 = TimedTracker({"spice": A, "bowl": Bp}, version="v2")
+    tt2.tr.tracks["spice"]["app"], tt2.tr.tracks["bowl"]["app"] = orange.copy(), orange.copy()
+    snap2 = {k: {kk: (vv.copy() if hasattr(vv, "copy") else vv) for kk, vv in v.items()} for k, v in tt2.tr.tracks.items()}
+    out2 = [{"label": "bowl", "how": "appearance", "xyz": [0.41, 1.6, 0.85], "_dets": [{"app": orange, "n_px": 100}]}]
+    res2 = tt2._consistency(out2, snap2)
+    assert res2[0]["how"] == "ambiguous" and set(res2[0]["label"].split("|")) == {"spice", "bowl"}

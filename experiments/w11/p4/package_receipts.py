@@ -89,6 +89,17 @@ def main(runs: Path, dest: Path):
                     c.pop("events", None)
             (dest / "WP1" / f"timeline_summary_{ap}.json").write_text(json.dumps(sm, indent=1))
             src[f"WP1_{ap}"] = [sha(p)] + [sha(q) for q in sorted((runs / f"tl_{ap}").glob("timeline_*.json"))]
+    # embodied extras
+    if (runs / "side_counter" / "side_counter_audit.json").exists():
+        shutil.copy(runs / "side_counter" / "side_counter_audit.json", dest / "WP1" / "side_counter_audit.json")
+    if (runs / "wp6_embodied" / "rows.json").exists():
+        rows = json.loads((runs / "wp6_embodied" / "rows.json").read_text())
+        keep = ("household", "future", "seed", "arm", "status", "C_H_s", "M_h", "symbolic_C_H", "symbolic_M_h", "moves",
+                "move_eval", "by_cat", "intentions_sha", "error")
+        (dest / "WP6" / "embodied_where_probes.json").write_text(json.dumps([{k: r.get(k) for k in keep} for r in rows],
+                                                                            indent=1, default=str))
+    if (runs / "wp5_embodied" / "wp5_embodied.json").exists():
+        shutil.copy(runs / "wp5_embodied" / "wp5_embodied.json", dest / "WP5" / "wp5_embodied.json")
     # figures
     for f in sorted((runs / "figures").glob("*.png")):
         shutil.copy(f, dest / "figures" / f.name)
