@@ -276,25 +276,25 @@ def fig_wp4(runs: Path, out: Path):
 
 # ------------------------------------------------------------------ WP3 two-session search hypothesis
 def fig_wp3(runs: Path, out: Path):
-    d = json.loads((runs / "wp3" / "wp3_examples.json").read_text())
-    ts = d["two_session"]["K_AB"]
-    fig, ax = plt.subplots(figsize=(13, 5.5))
-    for k, sm in enumerate(("memory_first", "context_v1")):
-        n, m = ts[f"{sm}|Never"]["days"], ts[f"{sm}|MOVE"]["days"]
-        de = [n[i]["C_H_s"] - m[i]["C_H_s"] for i in range(2)]
-        xs = [i + (k - 0.5) * 0.36 for i in range(2)]
-        ax.bar(xs, de, width=0.34, color=CAT[k], label=f"search hypothesis: {sm}")
-        for x, v in zip(xs, de):
-            ax.text(x, v + (0.4 if v >= 0 else -0.4), f"{v:+.1f} s", ha="center", va="bottom" if v >= 0 else "top",
-                    fontsize=12, color=INK)
+    d = json.loads((runs / "wp3" / "two_session_matrix.json").read_text())["cells"]
+    fig, ax = plt.subplots(figsize=(13, 5.8))
+    keys = [("memory_first|informed", "memory-first\ninformed"), ("memory_first|unaware", "memory-first\nunaware"),
+            ("context_v1|informed", "context-conditioned\ninformed"), ("context_v1|unaware", "context-conditioned\nunaware")]
+    for i, (k, lab) in enumerate(keys):
+        c = d[k]
+        col = CAT[0] if k.startswith("memory") else CAT[1]
+        ax.bar(i, c["dE_day1_mean"], yerr=c["dE_day1_sd"], color=col, width=0.6, capsize=5, ecolor=INK2)
+        y = c["dE_day1_mean"]
+        ax.text(i, (y - c["dE_day1_sd"] - 0.6) if y < 0 else 0.4, f"{y:+.1f} s\nn={c['n_fired']}  harm {c['harm']}",
+                ha="center", va="top" if y < 0 else "bottom", fontsize=11, color=INK)
     ax.axhline(0, color=INK2, lw=0.8)
-    ax.set_xticks([0, 1], ["day 0: the MOVE happens\n(spice → side counter, informed)", "day 1: new activity (START access)"])
-    ax.set_ylabel("ΔE_H vs matched Never [s]")
-    ax.legend(frameon=False, fontsize=12)
+    ax.set_xticks(range(len(keys)), [k[1] for k in keys])
+    ax.set_ylabel("next-day ΔE_H vs matched Never [s]")
+    ax.set_ylim(-14, 3)
     ax.grid(axis="y", color=GRID, lw=0.7)
     ax.set_axisbelow(True)
-    ax.set_title("Same MOVE to an ACCEPTABLE but non-habitual place (K_AB, seed 150, T1):\nits next-day cost depends on "
-                 "the resident's search hypothesis", loc="left", fontsize=14, color=INK2)
+    ax.set_title("A MOVE to an ACCEPTABLE but non-habitual place (T1, K_AB + K_BB, seeds 140–179, mean ± sd):\n"
+                 "its next-day cost depends on the resident's search hypothesis", loc="left", fontsize=14, color=INK2)
     save(fig, out, "figP4_4_search_hypothesis_two_session.png")
 
 
