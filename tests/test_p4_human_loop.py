@@ -261,3 +261,17 @@ def test_timed_tracker_continuity_bookkeeping():
     tt.step_at([], {}, 60.0)          # within 90 s of the S0 seed -> continuous
     tt.step_at([], {}, 200.0)         # last positive at t=0 -> 200 s > 90 s -> not continuous
     assert seen[0] == ["spice"] and seen[1] == []
+    # N1 regression: a track seen at the PREVIOUS tick but > cont_s ago must not be continuous
+    tt2 = TimedTracker({"spice": [0.16, 1.6, 0.85]}, cont_s=90.0)
+    seen2 = []
+
+    def fake2(views, bgs, gap=False):
+        tt2.tr.t += 1
+        seen2.append([k for k, v in tt2.tr.tracks.items() if v["last_seen"] == tt2.tr.t - 1])
+        for v in tt2.tr.tracks.values():
+            v["last_seen"] = tt2.tr.t                                          # seen at this tick
+        return [{"label": "spice", "how": "position"}]
+    tt2.step = fake2
+    tt2.step_at([], {}, 10.0)
+    tt2.step_at([], {}, 400.0)        # previous tick was 390 s ago
+    assert seen2 == [["spice"], []]

@@ -54,9 +54,15 @@ class TimedTracker(SemanticTracker):
         saved = {}
         for k, v in tr.tracks.items():
             lt = self.last_pos_t.get(k)
-            if lt is not None and t - lt <= self.cont_s and v.get("status") != "ambiguous":
+            fresh = lt is not None and t - lt <= self.cont_s and v.get("status") != "ambiguous"
+            if fresh and v["last_seen"] != tr.t:
                 saved[k] = v["last_seen"]
                 v["last_seen"] = tr.t            # the A4 step increments t, so this reads as "seen last tick"
+            elif not fresh and v["last_seen"] == tr.t:
+                # fix (WP2 control N1, 2026-12-04): the frozen tick rule would treat a track seen at the previous tick
+                # as continuous however long ago that tick was (300 s lookalike swap -> wrong object moved).
+                saved[k] = v["last_seen"]
+                v["last_seen"] = tr.t - 10 ** 6
         out = self.step(views, bgs, gap=False)
         seen = {r["label"] for r in out if r["how"] in ("position", "appearance")}
         for k, old in saved.items():
